@@ -40,9 +40,9 @@ history, stale rows) are built in Preact rather than converted after.
 
 ## FE2 · Quick notes
 
-Prerequisites, each its own PR from `docs/backlog.md`: **DM4** (move
+Prerequisites, each its own PR: **DM4** (#156: move
 `openCanvas` out of `main.js`, so Quick notes components can be unit-tested
-without booting the app), and **AU16, AU20, AU21** (Quick notes delete and
+without booting the app), and **AU16, AU20, AU21** (#161, #165, #166; Quick notes delete and
 flush bugs). They are fixed first so the rewrite doesn't carry them over.
 
 - [ ] **FE2.1 Overview and list.** The home screen and a list as components,

@@ -10,9 +10,9 @@
 
 <!-- Which tool wrote what, if any. See CONTRIBUTING.md. -->
 
-## Backlog and roadmap items
+## Issues and roadmap items
 
-<!-- One row per ID from docs/backlog.md or docs/roadmap.md this PR closes, and delete those lines from docs/backlog.md. Delete this section if none. -->
+<!-- One row per issue (`Closes #n`) or docs/roadmap.md ID this PR closes. Delete this section if none. -->
 
 | ID  | Acceptance check | Test(s) |
 | --- | ---------------- | ------- |
