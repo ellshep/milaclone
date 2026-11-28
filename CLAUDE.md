@@ -67,3 +67,7 @@ Node backend (`server.js` → `routes.js` → `db.js`, plus `tasks-api.js` and `
 - Env vars: `PORT` (4321), `HOST` (0.0.0.0), `DATA_DIR` (`./data`), `TASK_API_TOKEN` (unset = task API off), `TASK_TZ` (`UTC`). `.env.example` lists them; `.env` is gitignored.
 - Docker: `Dockerfile` is a two-stage alpine build that copies the backend files **by name** — add any new top-level module to its `COPY` line. `docker-compose.yml` runs a loopback-only port with resource caps and named volumes `milaclone_data` and `milaclone_uploads`, fronted by Tailscale Serve.
 - `main` auto-deploys hourly to the owner's server (`scripts/autodeploy.sh`): anything merged runs there within an hour.
+
+## Agent skills
+
+Issue tracker, triage labels and domain docs: see `docs/agents/`.
