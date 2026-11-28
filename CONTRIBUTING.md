@@ -42,7 +42,7 @@ AI coding tools are welcome. AI-generated noise is not. These rules apply to eve
 3. **A person opens it.** Pull requests and issues opened directly by an autonomous agent, with no person who has reviewed and run the change, are closed.
 4. **Run it yourself.** Show that you ran the app and the checks. Don't paste a generated test plan you didn't follow.
 5. **Write descriptions yourself, briefly.** A few sentences on what changed and why. Long generated summaries, checklists of things that weren't done, and invented benchmarks get the pull request closed.
-6. **No generated issues.** Bug reports must describe something you saw. Speculative "potential issues" from an AI scan of the code are not bug reports. Report real security findings privately (see above).
+6. **No generated issues.** Bug reports must describe something you saw. Speculative "potential issues" from an AI scan of the code are not bug reports. Work tickets the maintainer plans with an agent and approves before they are filed are not covered by this rule. Report real security findings privately (see above).
 7. **One open pull request at a time** until you've had one merged.
 8. **The project's rules bind your agent too.** If your tool reads `CLAUDE.md` or `AGENTS.md`, let it; if not, give it [CLAUDE.md](CLAUDE.md) yourself. Agents must stay in scope, prefer deleting to adding, and never skip tests or lower coverage floors.
 
