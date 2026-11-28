@@ -41,6 +41,16 @@ Call the Skill tool for `grilling` and for `domain-modeling`.
   (`.oxlintrc.json`) gets split before the feature lands in it.
 - Each ticket lists the tickets that block it.
 - Small work is one ticket. Don't invent an epic for it.
+- Work that needs several tickets gets a parent issue: the existing issue
+  when there is one, otherwise a new one holding the goal and the shared
+  decisions. The tickets are its sub-issues.
+- A mechanical change that touches the whole codebase at once (a renamed
+  field, a retyped shared function) can't be one thin slice. Sequence it as
+  expand, migrate in batches, contract: add the new form beside the old,
+  move callers over a batch per ticket, then delete the old form last.
+
+Show the breakdown as a numbered list (title, blocked by, what it delivers)
+and ask whether any ticket should be split or merged before drafting bodies.
 
 ## 4. Draft
 
@@ -81,7 +91,7 @@ any. Lead with your recommendation.
 Show every draft with its labels, blockers and placement. Publish only after
 the owner approves.
 
-- Create blockers first, each with `bug` or `enhancement`, one `risk:*` label
+- Create the parent first, then blockers before the tickets they block, each ticket with `bug` or `enhancement`, one `risk:*` label
   and `ready-for-agent`.
 - An existing issue is edited in place (`gh issue edit <n> --body-file …`),
   or becomes the parent when the work was split.
