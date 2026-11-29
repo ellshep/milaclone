@@ -49,6 +49,6 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 
 - **Order** lives in the `milaclone` Project (user project #2, owner `ellshep`): Status is Now, Next, Later or Done. A new issue is added with `gh project item-add 2 --owner ellshep --url <issue url>`.
 - **Epics** are parent issues; work items are their sub-issues. Titles keep the planning-doc ID (`F2.1 …`).
-- **Risk** is one label per issue: `risk:low` (docs, copy), `risk:high` (`db.js`, `routes.js`, `tasklist.js`, `focus.js`, add-ons, protected paths), `risk:medium` (the rest).
+- **Risk** is one label per issue: `risk:low` (docs, copy), `risk:high` (`db.js`, `routes.js`, `tasklist.js`, `focus.js`, add-ons, `protected_paths` in `.no-mistakes.yaml`), `risk:medium` (the rest).
 - **`needs-decision`** marks an issue where an agent run stopped on a question for the owner.
 - An agent run only picks up issues labelled `ready-for-agent`.
