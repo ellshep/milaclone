@@ -80,8 +80,5 @@ cd addons/voice/pipeline && pip install -r requirements-dev.txt && python -m pyt
 cd addons/voice/alexa && npm ci && npm test
 ```
 
-On every pull request, `Voice changes` checks the diff. Both test jobs run when
-a path matches and skip otherwise. Pushes to `main` use the same path set.
-The exact root path `tasks-input.js` matches both filters because it validates
-task API requests from the voice pipeline. See the
-[Voice add-on workflow](../../.github/workflows/voice-addon.yml) for the full filters.
+CI runs these in the **Voice add-on** workflow, only when this folder, the
+compose file or the task API change.
