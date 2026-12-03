@@ -1,6 +1,6 @@
 # Next updates: PWA (U2), then Milanote migration (U1)
 
-Planned 2026-10-27 after the P1–P7 roadmap (`docs/roadmap.md`) shipped. The
+Planned 2026-10-27 after the P1–P7 roadmap (retired, see git history) shipped. The
 ground rules from the roadmap still apply. Each update gets one PR with
 tests. All six required checks must pass, and each PR merges with
 `gh pr merge --squash --auto`, never `--admin`. A box is ticked when its

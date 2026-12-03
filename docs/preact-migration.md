@@ -5,7 +5,7 @@ other decisions are proposals open to change in review. It carries out roadmap
 decision D11 and replaces backlog items FE1 and FE2 with GitHub issues #146 to
 #149 under #145. Solid 2.0 and React were weighed and set aside (E1).
 
-The ground rules from `docs/roadmap.md` apply: one PR per item with tests, the
+The ground rules from the retired roadmap (git history) apply: one PR per item with tests, the
 required checks green. A box is ticked when its acceptance test lands. No
 screen is rewritten for its own sake: each move either comes before a planned
 feature that rebuilds the screen anyway, or clears a file-size ceiling.

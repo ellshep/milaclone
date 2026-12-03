@@ -6,7 +6,7 @@ the board for context, write cards back, research on the web, pass work to each
 other and to Claude Code. Everything they do is a card, so it is visible,
 movable and undoable.
 
-The ground rules from `docs/roadmap.md` and `docs/next-phases.md` still apply:
+The ground rules from the retired roadmap (git history) and `docs/next-phases.md` still apply:
 one PR per item with tests, the required checks green, never `--admin`. Core
 code never imports from `addons/`, the board never calls an add-on, and the
 board must work the same with every add-on off. A box is ticked when its
