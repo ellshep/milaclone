@@ -17,6 +17,8 @@ require('esbuild').buildSync({
   minify: true,
   logLevel: 'warning',
 });
+// The editor is the last boot bundle; the server does not need the build service anymore.
+require('esbuild').stop();
 
 const app = express();
 // The generic handler can also reach public/uploads (e.g. via an encoded URL), so
