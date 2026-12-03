@@ -12,9 +12,11 @@ import { drawLines, rectOf } from './lines.js';
 // that card's top-right corner, following it) or a free `{ x, y }` board point,
 // the same end shape lines use. It shows as a round pin with a count badge in
 // one layer above the cards; tapping it opens a popover listing `data.entries`
-// (`{ id, author, at, text }`, newest last) with a field for the next one.
-// `data.text` is the entries' text joined by newlines, for search and export.
-// Writing the first entry creates the pin. The author is a name kept per device.
+// (`{ id, author, at, text }`, newest last). Writing the first entry creates the
+// pin; Reply opens the box for the next one (#182). The server merges `entries`
+// by id, so replies sent at once from two devices both stay, and keeps
+// `data.text`, the entries' text joined by newlines, for search and export.
+// The author is a name kept per device.
 
 export const isPin = it => it.type === 'comment' && !!it.data?.anchor;
 
@@ -101,7 +103,10 @@ export function drawPins() {
   }
   if (open?.it && !seen.has(open.it.id))
     closePin(); // trashed meanwhile
-  else if (open?.it) paintHead();
+  else if (open?.it) {
+    paintHead();
+    if (pop.querySelector('.pp-list').children.length !== (open.it.data.entries || []).length) paintList();
+  }
 }
 
 // The pins' own redraws mustn't wake lines.js's observer.
@@ -110,7 +115,7 @@ export const inPinLayer = n => !!layer && layer.contains(n);
 // ---- The popover ---------------------------------------------------------------
 
 let pop = null;
-let open = null; // { it } for a pin, or { draft: { anchor, at } } before its first entry
+let open = null; // { it, replying } for a pin, or { draft: { anchor, at } } before its first entry
 
 function build() {
   pop = document.createElement('div');
@@ -126,10 +131,11 @@ function build() {
       <div class="pp-menu" hidden><button type="button" class="pp-trash">Move to Trash</button></div>
     </div>
     <ol class="pp-list"></ol>
+    <button type="button" class="pp-reply">Reply</button>
     <form class="pp-compose">
       <input class="pp-name" maxlength="60" placeholder="Your name" aria-label="Your name" />
       <textarea class="pp-text" rows="2" placeholder="Write a comment…" aria-label="Comment"></textarea>
-      <button type="submit" class="pp-post">Post</button>
+      <button type="submit" class="pp-post" disabled>Send</button>
     </form>`;
   document.body.appendChild(pop);
   refreshIcons(pop);
@@ -141,6 +147,12 @@ function build() {
     e.currentTarget.setAttribute('aria-expanded', String(!menu.hidden));
   };
   q('.pp-close').onclick = closePin;
+  q('.pp-reply').onclick = () => {
+    open.replying = true;
+    paint();
+    q(author() ? '.pp-text' : '.pp-name').focus();
+  };
+  q('.pp-text').addEventListener('input', setSend);
   q('.pp-trash').onclick = () => {
     const it = open?.it;
     closePin();
@@ -189,12 +201,21 @@ function entryEl(e) {
   return li;
 }
 
+const paintList = () => pop.querySelector('.pp-list').replaceChildren(...(open.it?.data.entries || []).map(entryEl));
+
+// Send is off while the box is empty.
+const setSend = () => (pop.querySelector('.pp-post').disabled = !pop.querySelector('.pp-text').value.trim());
+
 function paint() {
   const it = open.it;
+  const composing = !it || !!open.replying;
   pop.querySelector('.pp-head').hidden = !it;
   pop.querySelector('.pp-menu').hidden = true;
-  pop.querySelector('.pp-list').replaceChildren(...(it?.data.entries || []).map(entryEl));
+  paintList();
+  pop.querySelector('.pp-reply').hidden = composing;
+  pop.querySelector('.pp-compose').hidden = !composing;
   pop.querySelector('.pp-name').hidden = !!author();
+  setSend();
   if (it) paintHead();
 }
 
@@ -281,6 +302,7 @@ async function post() {
     select(it.id);
   }
   area.value = '';
+  current.replying = false;
   if (open === current) {
     paint();
     drawLines(); // the count badge

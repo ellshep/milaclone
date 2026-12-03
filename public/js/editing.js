@@ -128,6 +128,11 @@ const saves = createSaveQueue({
     const it = items.get(id);
     if (!it) return;
     if (it.type === 'board' && patch.title != null) renderCrumbs();
+    // A pinned comment's thread comes back merged with other devices' replies.
+    if (patch.entries && Array.isArray(saved.data.entries) && !saves.pending(id)) {
+      Object.assign(it.data, { entries: saved.data.entries, text: saved.data.text });
+      refreshItem(it);
+    }
     // Another device changed this list meanwhile: show the merged result
     // (unless more local edits are already queued; they'll merge on their save).
     if (!patch.tasks || !Array.isArray(saved.data.tasks)) return;
