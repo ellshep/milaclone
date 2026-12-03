@@ -40,7 +40,7 @@ Test isolation: `test/api.test.js` points `DATA_DIR` at a fresh `mkdtemp` before
 
 ## Architecture
 
-Node backend (`server.js` → `routes.js`, which mounts one module per area — `canvas-routes.js`, `file-routes.js`, `trash-routes.js`, `todo-routes.js`, `tasks-api.js` — → `db.js`, plus `export-md.js`) and a vanilla ES-module frontend. The only build step runs at boot, when `server.js` uses esbuild to bundle `public/js/editor.js` (TipTap) into the gitignored `public/vendor/editor.js`. `esbuild` and `@tiptap/*` are exact-pinned runtime `dependencies` because the Docker image builds the bundle on start.
+Node backend (`server.js` → `routes.js`, which mounts one module per area — `canvas-routes.js`, `file-routes.js`, `trash-routes.js`, `todo-routes.js`, `tasks-api.js` — → `db.js`, plus `export-md.js`) and a vanilla ES-module frontend. The only build step: `server.js` uses esbuild at boot to bundle `public/js/editor.js` (TipTap) into the gitignored `public/vendor/editor.js`. `esbuild` and `@tiptap/*` are exact-pinned runtime `dependencies` because the Docker image builds the bundle on start.
 
 - `db.js` opens `better-sqlite3` in WAL mode, creates the schema, seeds a root `Home` canvas and exports prepared statements (`stmt.*`). **Routes call the prepared statements directly**; there is no repository layer.
 - Schema: `canvases` (tree via `parentCanvasId`; `agentAccess` = agents may read the board, off by default, `docs/agent-addon.md` A3), `items` (belong to a `canvasId`, may nest under `parentItemId` for cards in a column), `meta` (key/value: `rootCanvasId`, the task API's `inboxItemId`).
