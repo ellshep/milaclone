@@ -6,6 +6,7 @@ import { screenToWorld } from './viewport.js';
 import { api } from './api.js';
 import { select, toggleSelect, saveData } from './editing.js';
 import { openCtx } from './menus.js';
+import { drawPins, isPin, inPinLayer } from './pins.js';
 
 // Lines (F6.1): straight connectors in one SVG layer at the back of #world.
 // Each end is `{ id }` (attached to a card: the line runs between the cards'
@@ -23,7 +24,7 @@ const svg = (tag, attrs) => {
 };
 
 // World-space box of a rendered card (cards in columns included).
-function rectOf(id) {
+export function rectOf(id) {
   const el = elMap.get(id);
   if (!el || !el.isConnected || el instanceof SVGElement) return null;
   let r = el.getBoundingClientRect();
@@ -114,6 +115,7 @@ export function drawLines() {
     layer.appendChild(g);
     elMap.set(it.id, g);
   }
+  drawPins(); // pinned comments follow their cards the same way
 }
 
 // Cards move (drag, nudge, column reflow), resize and grow while typing: redraw
@@ -124,8 +126,8 @@ export function drawLines() {
 let frame = 0;
 export function initLines() {
   new MutationObserver(muts => {
-    if (frame || !state.view.items?.some(i => i.type === 'line')) return;
-    if (muts.every(m => m.target === dom.world || (layer && layer.contains(m.target)))) return;
+    if (frame || !state.view.items?.some(i => i.type === 'line' || isPin(i))) return;
+    if (muts.every(m => m.target === dom.world || (layer && layer.contains(m.target)) || inPinLayer(m.target))) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
       drawLines();

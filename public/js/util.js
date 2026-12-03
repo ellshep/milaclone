@@ -27,6 +27,15 @@ export function autoGrow(t) {
 export function isLocked(it) {
   return !!(it.data && it.data.locked);
 }
+// '5 minutes ago', '3 hours ago', 'yesterday' for a past timestamp (ms).
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+export function ago(ts) {
+  const mins = Math.round((ts - Date.now()) / 60000);
+  if (mins > -60) return rtf.format(mins, 'minute');
+  if (mins > -1440) return rtf.format(Math.round(mins / 60), 'hour');
+  return rtf.format(Math.round(mins / 1440), 'day');
+}
+
 export function rid() {
   return Math.random().toString(36).slice(2, 10);
 }

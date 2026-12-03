@@ -7,6 +7,7 @@ import { screenToWorld } from './viewport.js';
 import { select, enterEdit, toggleSelect, selectedItems } from './editing.js';
 import { render } from './cards.js';
 import { sendUp, sendInto } from './clipboard.js';
+import { isPin } from './pins.js';
 
 // Dragging cards (free-move + in/out of columns, several at once) and resizing.
 // Dropping onto a breadcrumb above this board moves the cards up to that board;
@@ -43,7 +44,9 @@ export function onItemPointerDown(e, it, el) {
   // Free, unlocked companions move by the same delta; cards in columns stay put.
   const others = inGroup
     ? selectedItems()
-        .filter(o => o.id !== it.id && o.type !== 'line' && !o.parentItemId && !isLocked(o) && elMap.get(o.id))
+        .filter(
+          o => o.id !== it.id && o.type !== 'line' && !isPin(o) && !o.parentItemId && !isLocked(o) && elMap.get(o.id)
+        )
         .map(o => ({ it: o, el: elMap.get(o.id), x: o.x, y: o.y }))
     : [];
   state.drag = { it, el, start, startWorld, fromColumn, moved: false, dropCol: null, others };
@@ -233,8 +236,8 @@ function insertOrder(colId, clientY, selfId) {
 const nudged = new Map();
 let nudgeTimer = 0;
 export function nudgeSelection(dx, dy) {
-  // ponytail: lines are drawn from their ends, not x/y, so free-ended ones stay put
-  const items = selectedItems().filter(i => i.type !== 'line' && !i.parentItemId && !isLocked(i));
+  // ponytail: lines and pins are drawn from their ends, not x/y, so free-ended ones stay put
+  const items = selectedItems().filter(i => i.type !== 'line' && !isPin(i) && !i.parentItemId && !isLocked(i));
   for (const it of items) {
     it.x = snap(it.x + dx);
     it.y = snap(it.y + dy);

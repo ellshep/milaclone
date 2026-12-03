@@ -22,6 +22,7 @@ import { api } from './api.js';
 import { updateMobileChrome } from './mobile.js';
 import { openDocument } from './document.js';
 import { drawLines } from './lines.js';
+import { isPin } from './pins.js';
 import { labelChips, applyFilter } from './labels.js';
 import { buildAgent } from './agentcard.js';
 import { buildBoard, buildShortcut } from './boardcard.js';
@@ -48,7 +49,7 @@ export function render() {
   elMap.clear();
   const free = state.view.items.filter(it => !it.parentItemId);
   for (const it of free) {
-    if (it.type === 'line') continue; // drawn by lines.js
+    if (it.type === 'line' || isPin(it)) continue; // drawn by lines.js and pins.js
     const el = renderItem(it);
     dom.world.appendChild(el);
     elMap.set(it.id, el);
@@ -366,7 +367,7 @@ function buildColumn(el, it) {
 }
 
 export function refreshItem(it) {
-  if (it.type === 'line') return drawLines();
+  if (it.type === 'line' || isPin(it)) return drawLines();
   const old = elMap.get(it.id);
   if (!old) return;
   leaveRichEdit(old);

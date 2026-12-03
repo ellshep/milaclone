@@ -4,9 +4,10 @@ const { stmt, itemsForCanvas } = require('./db');
 const { isBlank, isDone } = require('./tasklist');
 
 // A board as Markdown in the shape scripts/import-milanote-md.js reads back:
-// `# board` sections, `## first line` + lines for notes and comments, `## title`
-// + `- [ ]` tasks for to-dos, `[title](url)` (+ note lines) for links, and
-// `![name](url)` / `[name](url)` lines for images and files. Formatting is dropped: notes export their plain `data.text`.
+// `# board` sections, `## first line` + lines for notes and comments, `> ` lines
+// for pinned comments' entries, `## title` + `- [ ]` tasks for to-dos,
+// `[title](url)` (+ note lines) for links, and `![name](url)` / `[name](url)`
+// lines for images and files. Formatting is dropped: notes export their plain `data.text`.
 // ponytail: the importer nests boards one level deep, so every board below this
 // one becomes a flat `#` section; a note line that itself looks like Markdown
 // syntax (`# x`, `- [ ] x`, `[a](b)`) is re-read as that syntax.
@@ -21,8 +22,21 @@ const url = s =>
   String(s || '').replace(/[()\s]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'));
 const readingOrder = (a, b) => a.y - b.y || a.x - b.x;
 
+// A pinned comment (#181): one `> **author** time` line per entry, then its
+// text as `> ` lines.
+const pinLines = d => [
+  ...(d.entries || []).flatMap(e => [
+    `> **${oneLine(e.author).replace(/\*/g, '') || 'Someone'}** ${new Date(Number(e.at) || 0).toISOString()}`,
+    ...String(e.text || '')
+      .split('\n')
+      .map(l => '> ' + l.trim()),
+  ]),
+  '',
+];
+
 function cardLines(it, origin) {
   const d = it.data || {};
+  if (it.type === 'comment' && d.anchor) return pinLines(d);
   // Swatches, tables and agent cards keep their plain text (the hex, `a | b` rows,
   // the agent's name and persona) in data.text too.
   // ponytail: these four come back from the importer as notes (text kept, card

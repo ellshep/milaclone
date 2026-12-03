@@ -37,6 +37,9 @@ const RE_TASK = /^[-*]\s+\[([ xX])\]\s*(.*)$/;
 const RE_BULLET = /^[-*]\s+(.*)$/;
 const RE_LINK = /^\[([^\]]*)\]\(([^)]+)\)$/;
 const RE_IMAGE = /^!\[([^\]]*)\]\(([^)]+)\)$/;
+// A pinned comment's entry as export-md.js writes it: `> **author** ISO time`,
+// its text on the `> ` lines below.
+const RE_PIN = /^>\s*\*\*(.+?)\*\*\s+(\d{4}-\d\d-\d\dT[\d:.]+Z)$/;
 
 function isJunkLink(title, url) {
   return !url || url === 'undefined' || title === 'undefined';
@@ -75,6 +78,19 @@ function flushTodo(blocks, title, tasks) {
     title: title || 'To-do',
     tasks: tasks.map(t => ({ id: rid(), text: t.text, status: t.done ? 'done' : 'open' })),
   });
+}
+
+/** Reads a pinned comment's `>` lines from lines[i] on; returns the block and the next index. */
+function readPin(lines, i) {
+  const entries = [];
+  for (; i < lines.length && lines[i].trim().startsWith('>'); i++) {
+    const t = lines[i].trim();
+    const head = t.match(RE_PIN);
+    if (head) entries.push({ id: rid(), author: head[1].trim(), at: Date.parse(head[2]), lines: [] });
+    else if (entries.length) entries.at(-1).lines.push(t.replace(/^>\s?/, ''));
+  }
+  const out = entries.map(({ lines: l, ...e }) => ({ ...e, text: l.join('\n').trim() }));
+  return [{ kind: 'pin', entries: out, text: out.map(e => e.text).join('\n') }, i];
 }
 
 /** Parse body lines (no leading H1) into content blocks. */
@@ -123,6 +139,14 @@ function parseBlocks(lines) {
 
     // Nested `#` inside a board section shouldn't happen (caller splits), but ignore.
     if (RE_H1.test(t)) continue;
+
+    if (RE_PIN.test(t)) {
+      flush();
+      let pin;
+      [pin, i] = readPin(lines, i - 1);
+      blocks.push(pin);
+      continue;
+    }
 
     const img = t.match(RE_IMAGE);
     if (img) {
@@ -300,6 +324,16 @@ async function writeBlocks(base, canvasId, blocks, stats) {
         data: { url: b.url, title: b.title || '' },
       });
       stats.links++;
+    } else if (b.kind === 'pin') {
+      // A pin's card isn't known here: it comes back pinned to the board.
+      await apiJson(base, 'POST', '/api/item', {
+        canvasId,
+        type: 'comment',
+        ...pos,
+        w: 220,
+        data: { anchor: { ...pos }, entries: b.entries, text: b.text },
+      });
+      stats.pins++;
     } else if (b.kind === 'image') {
       const uploaded = await tryUploadImage(base, b.url, b.alt);
       if (uploaded && uploaded.src) {
@@ -402,7 +436,7 @@ otherwise a link card is created.`);
     parent = root.rootCanvasId;
   }
 
-  const stats = { boards: 0, notes: 0, todos: 0, links: 0, images: 0, imageFallbacks: 0 };
+  const stats = { boards: 0, notes: 0, todos: 0, links: 0, pins: 0, images: 0, imageFallbacks: 0 };
   for (const f of args.files) {
     const title = await importFile(args.base, parent, f, stats);
     console.log('imported:', path.basename(f), '→', title);
