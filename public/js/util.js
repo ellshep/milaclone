@@ -44,6 +44,18 @@ export function normalizeUrl(u) {
   return /^https?:\/\//.test(u) ? u : 'https://' + u;
 }
 
+// A stored src as a link target: kept only when it resolves against the page to
+// http(s) (an /uploads/ path counts), so a `javascript:` or `data:` src can't run
+// in the board's page when clicked. Anything else, or no src, gives '#'.
+export function httpHref(src) {
+  if (!src) return '#';
+  try {
+    return /^https?:$/.test(new URL(String(src), location.href).protocol) ? String(src) : '#';
+  } catch {
+    return '#';
+  }
+}
+
 export function imageSize(src) {
   return new Promise(r => {
     const i = new Image();

@@ -7,6 +7,7 @@ import {
   isLocked,
   rid,
   normalizeUrl,
+  httpHref,
   imageSize,
   toast,
   isUrl,
@@ -103,6 +104,13 @@ describe('util', () => {
     expect(normalizeUrl('')).toBe('#');
     expect(normalizeUrl('example.com')).toBe('https://example.com');
     expect(normalizeUrl('http://x.com')).toBe('http://x.com');
+  });
+
+  // #162: a file card's Open link only ever points at an http(s) address.
+  it('httpHref keeps http(s) and upload paths, and gives # for any other scheme', () => {
+    for (const ok of ['/uploads/a.pdf', 'https://x/y', 'http://x']) expect(httpHref(ok)).toBe(ok);
+    for (const bad of ['javascript:alert(1)', '  JavaScript:alert(1)', 'data:text/html,x', '', undefined])
+      expect(httpHref(bad)).toBe('#');
   });
 
   it('isLocked and rid', () => {
