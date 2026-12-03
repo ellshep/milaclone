@@ -187,13 +187,14 @@ test('a long board name wraps, Enter ends the rename, and the board card resizes
   await board.locator('.tile').click();
   await page.keyboard.press('Enter');
   await expect(title).toBeFocused();
-  await page.keyboard.press('End');
+  // End leaves the whole title selected in macOS Chromium. Place the caret explicitly before typing.
+  await title.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
   const saved = page.waitForResponse(PATCH);
   await page.keyboard.type('!');
-  await saved;
   await page.keyboard.press('Enter');
   await expect(page.locator('.item.editing')).toHaveCount(0);
   await expect(title).toHaveValue(name + '!');
+  await saved;
 
   // The resize handle widens the board, so the name takes fewer lines.
   const hb = await board.locator('.resize').boundingBox();
@@ -204,6 +205,7 @@ test('a long board name wraps, Enter ends the rename, and the board card resizes
   await page.mouse.up();
   await resized;
   await page.reload();
+  await expect(title).toHaveValue(name + '!');
   expect((await board.boundingBox()).width - box.width).toBeGreaterThan(250);
   expect((await title.boundingBox()).height).toBeLessThan(tb.height);
 });
