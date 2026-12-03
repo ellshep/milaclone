@@ -1,7 +1,7 @@
 'use strict';
 
 // Behavioral coverage for module features the original ui.spec.js doesn't
-// exercise: clipboard.js (copy/cut/paste), menus.js (colour palette and custom colours, icon search), cards.js +
+// exercise: clipboard.js (copy/cut/paste), menus.js (colour palette and custom colours, icon search), mediacards.js +
 // util.js (link normalization), cards.js accent stripes, drag.js (free move + resize), editing.js
 // (keyboard rename), and viewport.js (pan).
 

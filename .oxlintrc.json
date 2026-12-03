@@ -29,10 +29,6 @@
       "rules": { "max-lines": ["error", { "max": 1029, "skipBlankLines": true, "skipComments": true }] }
     },
     {
-      "files": ["public/js/cards.js"],
-      "rules": { "max-lines": ["error", { "max": 780, "skipBlankLines": true, "skipComments": true }] }
-    },
-    {
       "files": ["test/api.test.js"],
       "rules": { "max-lines": ["error", { "max": 1026, "skipBlankLines": true, "skipComments": true }] }
     },
