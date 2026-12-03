@@ -11,7 +11,7 @@ const path = require('path');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'milaclone-rich-'));
 process.env.DATA_DIR = TMP;
-const { db, stmt, rootCanvasId, toRich, migrateRichText } = require('../db');
+const { db, stmt, rootCanvasId, toRich, migrateRichText, rowToItem, saveItem } = require('../db');
 
 test.after(() => {
   db.close();
@@ -80,4 +80,23 @@ test('migrateRichText backs up, converts every old note/comment (trashed too) on
   assert.equal(dataOf('i_t').text, 'binned');
   assert.deepEqual(dataOf('i_todo'), { title: 'To-do', tasks: [] });
   assert.equal(migrateRichText(), null); // one-time
+});
+
+// Issue #158: saveItem is the write half of rowToItem; a missing h, color or
+// parentItemId is stored as null.
+test('saveItem round-trips through rowToItem, writing missing h, color and parentItemId as null', () => {
+  legacy('i_save', 'note', { text: 'before' });
+  db.prepare('UPDATE items SET h = 90, color = ? WHERE id = ?').run('#ffd966', 'i_save');
+  const it = rowToItem(stmt.getItem.get('i_save'));
+  Object.assign(it, { x: 40, data: { text: 'after', labels: ['a'] } });
+  delete it.h;
+  delete it.color;
+  delete it.parentItemId;
+  saveItem(it);
+  const back = rowToItem(stmt.getItem.get('i_save'));
+  assert.equal(back.h, null);
+  assert.equal(back.color, null);
+  assert.equal(back.parentItemId, null);
+  assert.equal(back.x, 40);
+  assert.deepEqual(back.data, { text: 'after', labels: ['a'] });
 });

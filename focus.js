@@ -18,7 +18,7 @@
 // The /focus page writes back through `markDone` and `setPlacements` (its List
 // mode drag and Reset).
 
-const { db, stmt, rowToItem, breadcrumb, INBOX_KEY } = require('./db');
+const { db, stmt, rowToItem, saveItem, breadcrumb, INBOX_KEY } = require('./db');
 const { isBlank, isDone, isOpen, setStatus } = require('./tasklist');
 
 const SOON_DAYS = 3;
@@ -147,8 +147,6 @@ function digestView() {
 // transaction over the to-do cards, so a placement change spanning several lists
 // lands whole.
 
-const saveCard = card => stmt.updateItem.run({ ...card, data: JSON.stringify(card.data) });
-
 /** Marks a task done. Returns false if it is missing or already done. */
 function markDone(taskId) {
   return db.transaction(() => {
@@ -157,7 +155,7 @@ function markDone(taskId) {
       if (!task) continue;
       if (isDone(task)) return false;
       setStatus(task, 'done', Date.now());
-      saveCard(card);
+      saveItem(card);
       return true;
     }
     return false;
@@ -183,7 +181,7 @@ function setPlacements(ids) {
           changed = true;
         }
       }
-      if (changed) saveCard(card);
+      if (changed) saveItem(card);
     }
   })();
 }

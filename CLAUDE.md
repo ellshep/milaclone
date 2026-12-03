@@ -44,7 +44,7 @@ Node backend (`server.js` → `routes.js`, which mounts one module per area — 
 
 - `db.js` opens `better-sqlite3` in WAL mode, creates the schema, seeds a root `Home` canvas and exports prepared statements (`stmt.*`). **Routes call the prepared statements directly**; there is no repository layer.
 - Schema: `canvases` (tree via `parentCanvasId`; `agentAccess` = agents may read the board, off by default, `docs/agent-addon.md` A3), `items` (belong to a `canvasId`, may nest under `parentItemId` for cards in a column), `meta` (key/value: `rootCanvasId`, the task API's `inboxItemId`).
-- `items.data` is a JSON string in SQLite but always an object at the API boundary — `rowToItem` parses on read, routes `JSON.stringify` on write.
+- `items.data` is a JSON string in SQLite but always an object at the API boundary — `rowToItem` parses on read, `saveItem` stringifies on every write.
 - **Rich text:** `note` and `comment` items keep `data.doc` (TipTap JSON) plus `data.text` (its plain text; search and labels read `text`). `db.js` `toRich` converts plain-text writes on POST; `migrateRichText` converts old rows once at boot after a `VACUUM INTO` backup.
 - `GET /api/search` matches live rows only, with LIKE wildcards escaped.
 - **Task API** (`tasks-api.js`, documented in `docs/task-api.md`): bearer-token routes for machine clients; unset `TASK_API_TOKEN` → 503, so it's never open. Tasks stay entries in `todo` cards' `data.tasks` — there is no tasks table. **`tasklist.js` defines a task** (shape and defaults, blank rule, unique ids, new tasks, the merge): server code that touches tasks goes through it. A field a client reads gets a default in its `normTask` and in Quick notes' `normTask`. Board UI routes stay unauthenticated (the tailnet is trusted).

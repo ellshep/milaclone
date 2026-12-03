@@ -11,6 +11,7 @@ const {
   id,
   rootCanvasId,
   rowToItem,
+  saveItem,
   breadcrumb,
   itemsForCanvas,
   copyItemDeep,
@@ -235,19 +236,7 @@ router.patch('/api/item/:id', (req, res) => {
       delete it.data.title;
       delete it.data.icon;
     }
-    stmt.updateItem.run({
-      id: it.id,
-      canvasId: it.canvasId,
-      parentItemId: it.parentItemId ?? null,
-      type: it.type,
-      x: it.x,
-      y: it.y,
-      w: it.w,
-      h: it.h ?? null,
-      z: it.z,
-      color: it.color ?? null,
-      data: JSON.stringify(it.data),
-    });
+    saveItem(it);
   })();
 
   res.json(it);
@@ -269,19 +258,7 @@ router.patch('/api/items', (req, res) => {
       const it = rowToItem(row);
       for (const k of ['x', 'y', 'w', 'h', 'z']) if (u[k] != null) it[k] = Math.round(u[k]);
       if (u.parentItemId !== undefined) it.parentItemId = u.parentItemId;
-      stmt.updateItem.run({
-        id: it.id,
-        canvasId: it.canvasId,
-        parentItemId: it.parentItemId ?? null,
-        type: it.type,
-        x: it.x,
-        y: it.y,
-        w: it.w,
-        h: it.h ?? null,
-        z: it.z,
-        color: it.color ?? null,
-        data: JSON.stringify(it.data),
-      });
+      saveItem(it);
     }
   })();
   res.json({ ok: true });
