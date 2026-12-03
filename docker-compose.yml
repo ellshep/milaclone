@@ -39,6 +39,18 @@ services:
           path: ./routes.js
           target: /app/routes.js
         - action: sync+restart
+          path: ./canvas-routes.js
+          target: /app/canvas-routes.js
+        - action: sync+restart
+          path: ./file-routes.js
+          target: /app/file-routes.js
+        - action: sync+restart
+          path: ./todo-routes.js
+          target: /app/todo-routes.js
+        - action: sync+restart
+          path: ./trash-routes.js
+          target: /app/trash-routes.js
+        - action: sync+restart
           path: ./db.js
           target: /app/db.js
         # Dependency changes can't be synced — better-sqlite3 must recompile.
