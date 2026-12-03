@@ -87,6 +87,7 @@ const stmt = {
   // Trash: rows a delete started from (trashedBy = own id), newest first.
   trashRoots: db.prepare(`SELECT * FROM items WHERE trashedBy = id ORDER BY trashedAt DESC, id`),
   anyItem: db.prepare(`SELECT * FROM items WHERE id = ?`),
+  trashedLines: db.prepare(`SELECT * FROM items WHERE type = 'line' AND trashedBy = ?`),
   anyCanvas: db.prepare(`SELECT * FROM canvases WHERE id = ?`),
   freeFromColumn: db.prepare(`UPDATE items SET parentItemId = NULL, x = ?, y = ? WHERE id = ?`),
   trashedSrcs: db.prepare(
@@ -199,6 +200,27 @@ const strandedLine = (r, inside) => {
   return [d.from, d.to].some(e => e && e.id && !inside.has(e.id));
 };
 
+// Where a card sits on its board: its own spot, or its column's if it's in one.
+// `rowOf` finds a parent row; a card whose column is gone keeps its own spot.
+const cardSpot = (r, rowOf) => {
+  while (r.parentItemId) {
+    const p = rowOf(r.parentItemId);
+    if (!p) break;
+    r = p;
+  }
+  return { x: r.x, y: r.y };
+};
+
+// Turns each attached end for which `away(cardId)` holds into a free point at
+// `spot(cardId)`: the client can't draw an end whose card isn't on the line's
+// board, so the line would turn invisible and unselectable.
+function freeLineEnds(r, away, spot) {
+  const data = JSON.parse(r.data);
+  const ends = ['from', 'to'].filter(k => data[k]?.id && away(data[k].id));
+  for (const k of ends) data[k] = spot(data[k].id);
+  if (ends.length) stmt.updateItem.run({ ...r, data: JSON.stringify(data) });
+}
+
 // Move an item and its subtree to the trash. Rows are tagged with the item's id
 // so `restoreItem` brings back exactly this deletion. Run inside a transaction.
 function trashItemDeep(itemId) {
@@ -210,9 +232,21 @@ function trashItemDeep(itemId) {
 
 // Brings back exactly the rows one delete trashed. A card whose column was
 // deleted separately comes back loose where that column stood (its own x/y
-// only ordered it inside the column).
+// only ordered it inside the column). A line whose other card was moved to
+// another board meanwhile comes back with that end free at the card's spot
+// (its old spot on this board isn't kept).
 function restoreItem(itemId) {
+  const lines = stmt.trashedLines.all(itemId);
   const n = stmt.restoreItems.run(itemId).changes + stmt.restoreCanvases.run(itemId).changes;
+  const live = id => stmt.getItem.get(id);
+  // An end on a card still in the trash stays attached: restoring that card draws it again.
+  for (const r of lines) {
+    const elsewhere = cardId => {
+      const card = live(cardId);
+      return !!card && card.canvasId !== r.canvasId;
+    };
+    freeLineEnds(r, elsewhere, cardId => cardSpot(live(cardId), live));
+  }
   const row = stmt.getItem.get(itemId);
   if (row && row.parentItemId && !stmt.getItem.get(row.parentItemId)) {
     const col = stmt.anyItem.get(row.parentItemId);
@@ -279,23 +313,12 @@ function moveItemDeep(itemId, canvasId, x, y) {
   const nested = new Set(canvases.map(c => c.id));
   const inside = new Set(items.map(r => r.id));
   const before = new Map(items.map(r => [r.id, r])); // rows as they were, before this loop updates them
-  // Where a card sat on the old board: its own spot, or its live column's if it's in one.
-  const oldPos = cardId => {
-    let r = before.get(cardId);
-    while (r.parentItemId) {
-      const p = before.get(r.parentItemId) || stmt.getItem.get(r.parentItemId);
-      if (!p) break; // an old row whose column is gone: use the card's own spot
-      r = p;
-    }
-    return { x: r.x, y: r.y };
-  };
+  const oldPos = cardId => cardSpot(before.get(cardId), pid => before.get(pid) || stmt.getItem.get(pid));
   for (const r of items) {
     if (nested.has(r.canvasId)) continue; // lives on a nested canvas: unchanged
     if (r.id !== itemId && strandedLine(r, inside)) {
-      // Stays with its other card; its end on a moved card becomes a free point, or it couldn't be drawn.
-      const data = JSON.parse(r.data);
-      for (const k of ['from', 'to']) if (data[k]?.id && inside.has(data[k].id)) data[k] = oldPos(data[k].id);
-      stmt.updateItem.run({ ...r, data: JSON.stringify(data) });
+      // Stays with its other card; its end on a moved card becomes a free point where that card sat.
+      freeLineEnds(r, cardId => inside.has(cardId), oldPos);
       continue;
     }
     const it = rowToItem(r);

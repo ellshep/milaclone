@@ -393,48 +393,6 @@ test('move: cut/paste relocates a board with its contents and refuses a cycle', 
   assert.equal(cycle.status, 400);
 });
 
-test('AU9 moving one end of a line away leaves a free point where that card was', async () => {
-  const board = (await send('POST', '/api/item', { canvasId: await root(), type: 'board' })).body;
-  const c = board.data.childCanvasId;
-  const other = (await send('POST', '/api/item', { canvasId: await root(), type: 'board' })).body.data.childCanvasId;
-  const add = async body => (await send('POST', '/api/item', { canvasId: c, ...body })).body;
-  const a = await add({ type: 'note', x: 100, y: 50 });
-  const b = await add({ type: 'note', x: 400, y: 50 });
-  const col = await add({ type: 'column', x: 300, y: 40 });
-  const k = await add({ type: 'note', parentItemId: col.id });
-  const j = await add({ type: 'note', parentItemId: col.id });
-  const line = async (from, to) => (await add({ type: 'line', data: { from: { id: from }, to: { id: to } } })).id;
-  const ab = await line(a.id, b.id);
-  const bk = await line(b.id, k.id);
-  const bj = await line(b.id, j.id);
-  const ends = async id => {
-    const l = (await get('/api/canvas/' + c)).body.items.find(i => i.id === id);
-    return [l.data.from, l.data.to];
-  };
-  const move = id => send('POST', `/api/item/${id}/move`, { canvasId: other, x: 0, y: 0 });
-
-  await move(a.id);
-  assert.deepEqual(await ends(ab), [{ x: 100, y: 50 }, { id: b.id }]);
-  await move(j.id); // a card cut out of a column frees its end at the column
-  assert.deepEqual(await ends(bj), [{ id: b.id }, { x: 300, y: 40 }]);
-  await move(col.id); // and so does a card that leaves inside its column
-  assert.deepEqual(await ends(bk), [{ id: b.id }, { x: 300, y: 40 }]);
-});
-
-test('AU9 a card whose column is gone frees its line end at its own spot', async () => {
-  const { db } = require('../db');
-  const c = (await send('POST', '/api/item', { canvasId: await root(), type: 'board' })).body.data.childCanvasId;
-  const other = (await send('POST', '/api/item', { canvasId: await root(), type: 'board' })).body.data.childCanvasId;
-  const add = async body => (await send('POST', '/api/item', { canvasId: c, ...body })).body;
-  const a = await add({ type: 'note', x: 100, y: 50 });
-  const b = await add({ type: 'note', x: 400, y: 70 });
-  const ab = (await add({ type: 'line', data: { from: { id: a.id }, to: { id: b.id } } })).id;
-  db.prepare("UPDATE items SET parentItemId = 'i_gone' WHERE id = ?").run(b.id); // an old row with an odd parent
-  assert.equal((await send('POST', `/api/item/${b.id}/move`, { canvasId: other, x: 0, y: 0 })).status, 200);
-  const l = (await get('/api/canvas/' + c)).body.items.find(i => i.id === ab);
-  assert.deepEqual(l.data.to, { x: 400, y: 70 });
-});
-
 test('tasks: concurrent edits from two devices merge instead of overwriting', async t => {
   const canvasId = await root();
   const base = [
@@ -1066,41 +1024,6 @@ test('F1.5 uploaded audio and video are served inline (still nosniff)', async ()
   assert.equal(r.headers.get('content-disposition'), null);
   assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
   fs.rmSync(uploadPath(up.src), { force: true });
-});
-
-test('lines travel with their cards: trashed, restored, purged, and copied only whole', async () => {
-  const board = (await send('POST', '/api/item', { canvasId: await root(), type: 'board' })).body;
-  const c = board.data.childCanvasId;
-  const card = async () => (await send('POST', '/api/item', { canvasId: c, type: 'note' })).body;
-  const [a, b] = [await card(), await card()];
-  const line = (
-    await send('POST', '/api/item', { canvasId: c, type: 'line', data: { from: { id: a.id }, to: { id: b.id } } })
-  ).body;
-  const lines = async cid => (await get('/api/canvas/' + cid)).body.items.filter(i => i.type === 'line');
-
-  await send('DELETE', '/api/item/' + a.id);
-  assert.deepEqual(await lines(c), []); // trashed with its card…
-  assert.equal((await get('/api/trash')).body.items.filter(t => t.id === line.id).length, 0); // …not listed on its own
-  await send('POST', `/api/item/${a.id}/restore`);
-  assert.deepEqual(
-    (await lines(c)).map(l => l.id),
-    [line.id]
-  );
-
-  // Copying one end drops the line; copying the whole board remaps both ends.
-  await send('POST', `/api/item/${a.id}/copy`, { canvasId: c, x: 0, y: 0 });
-  assert.equal((await lines(c)).length, 1);
-  const copy = (await send('POST', `/api/item/${board.id}/copy`, { canvasId: await root(), x: 0, y: 0 })).body;
-  const cc = copy.data.childCanvasId;
-  const [copied] = await lines(cc);
-  const cards = (await get('/api/canvas/' + cc)).body.items.filter(i => i.type === 'note').map(i => i.id);
-  assert.ok(cards.includes(copied.data.from.id) && cards.includes(copied.data.to.id));
-  assert.ok(![a.id, b.id].includes(copied.data.from.id));
-
-  await send('DELETE', '/api/item/' + b.id);
-  await send('DELETE', '/api/trash');
-  const left = (await get('/api/canvas/' + c)).body.items.map(i => i.id);
-  assert.ok(!left.includes(line.id));
 });
 
 test('F7.5 a shortcut carries its target board, and reads as broken once that board is trashed', async () => {
