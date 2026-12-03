@@ -12,10 +12,12 @@
 // pending and the surface keeps its own copy, the list that save sent). A save
 // that may work later goes back in the queue and is retried with backoff,
 // sending each field's *current* value at that moment (never the failed one, so
-// a retry can't undo a newer edit). After `retryDelay` gives up (null) the edit
-// stays queued for the next edit or flush. A rejected save is not retried. An
-// item counts as pending from its first edit until a save lands or is rejected,
-// including while in flight.
+// a retry can't undo a newer edit), unless the surface no longer holds the item
+// (Quick notes drops a list as it deletes it): then the failed value, which no
+// newer edit can have replaced, goes out with its base. After `retryDelay`
+// gives up (null) the edit stays queued for the next edit or flush. A rejected
+// save is not retried. An item counts as pending from its first edit until a
+// save lands or is rejected, including while in flight.
 //
 // The server is reached through `send(id, body, keepalive)`, which resolves to
 // the saved item, `null` (failed, worth retrying) or `false` (rejected): the
@@ -59,6 +61,14 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
 
   const isPending = id => pending.has(id) || inflight.has(id);
 
+  function refreshStale(id, patch) {
+    for (const k of stale.get(id) || []) {
+      const value = current(id, k);
+      if (value !== undefined) patch[k] = value;
+    }
+    stale.delete(id);
+  }
+
   function schedule(id, ms) {
     clearTimeout(timers.get(id));
     timers.set(
@@ -86,8 +96,7 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
     pending.delete(id);
     clearTimeout(timers.get(id));
     timers.delete(id);
-    for (const k of stale.get(id) || []) patch[k] = current(id, k);
-    stale.delete(id);
+    refreshStale(id, patch);
     const body = { data: patch };
     if (patch.tasks) body.baseTasks = bases.get(id) || [];
     const sentTasks = patch.tasks && clone(patch.tasks); // surfaces edit the list in place after this
@@ -133,8 +142,7 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
       clearTimeout(timers.get(id));
       timers.delete(id);
       const patch = pending.get(id);
-      for (const k of stale.get(id) || []) patch[k] = current(id, k);
-      stale.delete(id);
+      refreshStale(id, patch);
       pending.delete(id);
       return patch;
     },
