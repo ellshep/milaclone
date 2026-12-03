@@ -51,6 +51,7 @@ export async function createAt(type, wx, wy) {
   const d = defaultsFor(type);
   const body = Object.assign({ canvasId: state.view.canvas.id, type, x: Math.round(wx), y: Math.round(wy) }, d);
   const it = await api.create(body);
+  if (!it) return; // api.js already said why
   it._fresh = true; // editing.js: a new note typed as a hex code becomes a swatch
   state.view.items.push(it);
   render();

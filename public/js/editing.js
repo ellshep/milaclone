@@ -177,15 +177,17 @@ window.addEventListener('online', () => flushAllSaves(false));
 
 // Deleting moves items to the server-side trash; Undo (toast or cmd+Z)
 // restores them with everything that was inside them. Each undo entry is the
-// list of ids one delete action trashed.
+// list of ids one delete action trashed. A card whose delete failed (null) stays;
+// one the server refused (false: already gone there) leaves the view without Undo.
 const trashed = [];
 async function deleteItems(ids) {
   if (!ids.length) return;
   await Promise.all(ids.map(id => saves.flush(id))); // keep last-second edits so Undo brings them back too
-  await Promise.all(ids.map(id => api.remove(id)));
-  const entry = [...ids];
-  trashed.push(entry);
-  const gone = new Set(ids);
+  const results = await Promise.all(ids.map(id => api.remove(id)));
+  const entry = ids.filter((_, i) => results[i]);
+  const gone = new Set(ids.filter((_, i) => results[i] !== null));
+  if (!gone.size) return;
+  if (entry.length) trashed.push(entry);
   state.view.items = state.view.items.filter(x => !gone.has(x.id) && !gone.has(x.parentItemId));
   state.selection = new Set([...state.selection].filter(id => !gone.has(id)));
   if (gone.has(state.selectedId)) state.selectedId = [...state.selection].pop() ?? null;
@@ -193,7 +195,8 @@ async function deleteItems(ids) {
   render();
   updateSelectionChrome();
   postSelection(state.selection);
-  const msg = ids.length === 1 ? 'Moved to trash' : `Moved ${ids.length} cards to trash`;
+  if (!entry.length) return;
+  const msg = entry.length === 1 ? 'Moved to trash' : `Moved ${entry.length} cards to trash`;
   toast(msg, { label: 'Undo', fn: () => undoDelete(entry) });
 }
 export const deleteItem = id => deleteItems([id]);

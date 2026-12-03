@@ -296,7 +296,7 @@ test.describe('Quick notes', () => {
     await page.click('#qnListMenu');
     await page.locator('.qn-sheet-row', { hasText: 'Delete list' }).click();
 
-    await expect(page.locator('#toast')).toContainText('Could not delete the list');
+    await expect(page.locator('#toast')).toContainText('check your connection'); // the failed save's own toast (#160)
     await expect(page.locator('#qnListTitle')).toHaveText(title);
     expect(deletes).toEqual([]);
     expect(await serverTasks(page, id)).toHaveLength(1);
