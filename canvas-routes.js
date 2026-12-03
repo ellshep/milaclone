@@ -59,6 +59,18 @@ function badParent(parentItemId, canvasId, selfId, selfType) {
   return !p || p.type !== 'column' || p.canvasId !== canvasId || p.id === selfId;
 }
 
+// A pinned comment's thread (#182): the union by entry id of what is stored and
+// what the client last saw plus its reply, ordered by `at`, so two devices
+// replying at once both keep theirs. `text` follows the merged entries.
+function mergeEntries(stored, mine) {
+  const byId = new Map();
+  for (const e of [...(Array.isArray(stored) ? stored : []), ...mine]) {
+    if (e && e.id && !byId.has(e.id)) byId.set(e.id, e);
+  }
+  const entries = [...byId.values()].sort((a, b) => (a.at || 0) - (b.at || 0));
+  return { entries, text: entries.map(e => e.text).join('\n') };
+}
+
 // ---- Canvas ----------------------------------------------------------------
 // A board card shows its child canvas's title, colour, icon, card count and
 // whether agents may read it (`agentAccess`, off by default: docs/agent-addon.md A3).
@@ -182,7 +194,9 @@ router.patch('/api/item/:id', (req, res) => {
   }
   if (b.data && typeof b.data === 'object') {
     const stored = it.data.tasks;
+    const storedEntries = it.data.entries;
     it.data = Object.assign({}, it.data, b.data);
+    if (Array.isArray(b.data.entries)) Object.assign(it.data, mergeEntries(storedEntries, b.data.entries));
     if (Array.isArray(b.data.tasks)) {
       const todo = it.type === 'todo';
       const mine = tasklist.withIds(b.data.tasks, () => id('t_'));

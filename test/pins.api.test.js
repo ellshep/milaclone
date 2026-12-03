@@ -91,3 +91,22 @@ test("trashing a card trashes its pin, restore brings it back, and a copy keeps 
   await send('POST', `/api/item/${copied.id}/copy`, { canvasId: c, x: 10, y: 20 });
   assert.deepEqual((await pins(c)).at(-1).data.anchor, { x: 10, y: 20 });
 });
+
+// #182: replies merge on the server by entry id, so two devices replying to the
+// same thread at once both keep theirs.
+test('two replies written against the same entries both survive, ordered by time', async () => {
+  const c = await board();
+  const pin = await send('POST', '/api/item', {
+    canvasId: c,
+    type: 'comment',
+    data: { anchor: { x: 0, y: 0 }, entries: [entry], text: entry.text },
+  });
+  const fromPhone = { id: 'e2', author: 'Ben', at: entry.at + 2000, text: 'Done' };
+  const fromLaptop = { id: 'e3', author: 'Ada', at: entry.at + 1000, text: 'Thanks' };
+  await send('PATCH', '/api/item/' + pin.id, { data: { entries: [entry, fromPhone], text: 'stale' } });
+  const saved = await send('PATCH', '/api/item/' + pin.id, { data: { entries: [entry, fromLaptop], text: 'stale' } });
+
+  assert.deepEqual(saved.data.entries, [entry, fromLaptop, fromPhone]);
+  assert.equal(saved.data.text, 'Check the numbers\nThanks\nDone');
+  assert.deepEqual((await pins(c))[0].data, saved.data);
+});

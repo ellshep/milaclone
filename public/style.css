@@ -1610,6 +1610,22 @@ textarea {
   font-size: 13px;
   font-weight: 600;
 }
+#pinpop .pp-post:disabled {
+  opacity: 0.45;
+}
+#pinpop .pp-reply {
+  margin: 4px 12px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  padding: 6px 14px;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+#pinpop .pp-reply:hover {
+  background: var(--rail-bg);
+}
 
 /* ---------- file ---------- */
 .file {

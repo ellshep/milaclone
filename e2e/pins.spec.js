@@ -94,3 +94,43 @@ test('#181: the Pin tool on empty board pins to that point', async ({ page }) =>
   expect(Math.abs(p.y + p.height / 2 - 420)).toBeLessThan(2);
   expect((await items(page, id)).filter(i => i.type === 'comment')).toHaveLength(1);
 });
+
+test('#182: Reply, type, Send adds the entry at the end and the badge counts it', async ({ page }) => {
+  const id = await freshCanvas(page);
+  await page.evaluate(() => localStorage.setItem('milaclone:author', 'Ben'));
+  const first = { id: 'e1', author: 'Ada', at: Date.now() - 60000, text: 'Check the numbers' };
+  const pin = await post(page, {
+    canvasId: id,
+    type: 'comment',
+    x: 300,
+    y: 200,
+    data: { anchor: { x: 300, y: 200 }, entries: [first], text: first.text },
+  });
+  await page.reload();
+  const pinEl = page.locator(`#pins .pin[data-id="${pin.id}"]`);
+  await expect(pinEl.locator('.pin-count')).toHaveText('1');
+  await pinEl.click();
+
+  const pop = page.locator('#pinpop');
+  await expect(pop.locator('.pp-compose')).toBeHidden();
+  await pop.locator('.pp-reply').click();
+  await expect(pop.locator('.pp-text')).toHaveAttribute('placeholder', 'Write a comment…');
+  await expect(pop.locator('.pp-text')).toBeFocused();
+  const sendBtn = pop.locator('.pp-post');
+  await expect(sendBtn).toHaveText('Send');
+  await expect(sendBtn).toBeDisabled();
+  await pop.locator('.pp-text').fill('Done');
+  const saved = page.waitForResponse(r => r.url().includes('/api/item/') && r.request().method() === 'PATCH');
+  await sendBtn.click();
+
+  const entries = pop.locator('.pp-entry');
+  await expect(entries).toHaveCount(2);
+  await expect(entries.last().locator('.pp-meta b')).toHaveText('Ben');
+  await expect(entries.last().locator('.pp-body')).toHaveText('Done');
+  await expect(pinEl.locator('.pin-count')).toHaveText('2');
+  await expect(pop.locator('.pp-compose')).toBeHidden();
+  await saved;
+  const stored = (await items(page, id)).find(i => i.id === pin.id).data;
+  expect(stored.entries.map(e => e.text)).toEqual(['Check the numbers', 'Done']);
+  expect(stored.text).toBe('Check the numbers\nDone');
+});
