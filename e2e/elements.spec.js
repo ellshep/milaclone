@@ -41,6 +41,46 @@ test('F6.2: typing #ff8800 into a new note makes a swatch that copies its hex', 
   expect((await items(page, id)).map(i => i.type)).toEqual(['swatch']);
 });
 
+// Issue #163: a failed swatch conversion must not drop the note's text.
+const isSwatchSave = r => r.method() === 'PATCH' && (r.postData() || '').includes('"type":"swatch"');
+async function typeHexAndLeave(page) {
+  await place(page, 'note');
+  await expect(page.locator('.item.editing .ProseMirror')).toBeFocused();
+  await page.keyboard.type('#ff8800');
+  const converted = page.waitForRequest(isSwatchSave);
+  await leaveEdit(page);
+  return converted;
+}
+const savedNote = async (page, id) =>
+  (await items(page, id)).map(i => [i.type, i.data.text, JSON.stringify(i.data.doc || null).includes('#ff8800')]);
+
+test('#163: a hex note whose saves fail keeps its text once the network is back', async ({ page }) => {
+  const id = await freshCanvas(page);
+  const net = { down: true };
+  await page.route('**/api/item/*', route =>
+    net.down && route.request().method() === 'PATCH' ? route.fulfill({ status: 503 }) : route.continue()
+  );
+  await (await typeHexAndLeave(page)).response();
+  await expect(page.locator('.item.type-note')).toHaveCount(1);
+  await expect(page.locator('.item.type-swatch')).toHaveCount(0);
+
+  net.down = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect.poll(() => savedNote(page, id)).toEqual([['note', '#ff8800', true]]);
+  await expect(page.locator('.item.type-note')).toHaveCount(1);
+});
+
+test('#163: a rejected swatch conversion still saves the note text', async ({ page }) => {
+  const id = await freshCanvas(page);
+  await page.route('**/api/item/*', route =>
+    isSwatchSave(route.request()) ? route.fulfill({ status: 400, json: { error: 'no' } }) : route.continue()
+  );
+  const converted = await typeHexAndLeave(page);
+  expect(converted.postData()).toContain('"doc"'); // the typed body rode the swatch PATCH, not an earlier save
+  await expect(page.locator('.item.type-note')).toHaveCount(1);
+  await expect.poll(() => savedNote(page, id)).toEqual([['note', '#ff8800', true]]);
+});
+
 test('F6.2: a pasted hex code lands as a swatch; ordinary notes stay notes', async ({ page }) => {
   await freshCanvas(page);
   await page.evaluate(() => {

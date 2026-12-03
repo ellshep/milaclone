@@ -90,13 +90,19 @@ export function exitEdit() {
   if (it) delete it._fresh;
   if (hex) {
     // One PATCH carries any queued body edit too, so a later flush can't undo the hex.
+    const typed = it.data.text;
     const queued = saves.take(it.id);
     it.type = 'swatch';
     Object.assign(it.data, { hex, text: hex });
     refreshItem(it);
     api.patch(it.id, { type: 'swatch', data: { ...queued, hex, text: hex } }).then(saved => {
       if (saved) return;
-      it.type = 'note'; // the server still has a note
+      // The server still has a note: keep it one (the conversion isn't retried) and
+      // put the taken fields back as an ordinary edit, so the typed text still saves.
+      it.type = 'note';
+      delete it.data.hex;
+      it.data.text = typed;
+      if (queued) saveData(it, { ...queued, text: typed, doc: it.data.doc });
       refreshItem(it);
     });
   }
