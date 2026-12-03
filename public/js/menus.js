@@ -247,7 +247,7 @@ async function createShortcut(board) {
     w: 152,
     data: { targetCanvasId: board.data.childCanvasId },
   });
-  if (!it || it.error) return;
+  if (!it) return;
   it._target = { title: board._childTitle, color: board._childColor, icon: board._childIcon };
   state.view.items.push(it);
   render();

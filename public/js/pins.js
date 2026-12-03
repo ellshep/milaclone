@@ -281,20 +281,15 @@ async function post() {
     saveData(current.it, { entries, text: entries.map(x => x.text).join('\n') });
   } else {
     const { anchor, at } = current.draft;
-    let it = null;
-    try {
-      it = await api.create({
-        canvasId: state.view.canvas.id,
-        type: 'comment',
-        x: Math.round(at.x),
-        y: Math.round(at.y),
-        w: 28,
-        data: { anchor, entries: [entry], text },
-      });
-    } catch {
-      // offline: said below
-    }
-    if (!it || it.error) return toast('Could not save the comment — check your connection');
+    const it = await api.create({
+      canvasId: state.view.canvas.id,
+      type: 'comment',
+      x: Math.round(at.x),
+      y: Math.round(at.y),
+      w: 28,
+      data: { anchor, entries: [entry], text },
+    });
+    if (!it) return; // api.js already said why
     state.view.items.push(it);
     current.it = it;
     delete current.draft;

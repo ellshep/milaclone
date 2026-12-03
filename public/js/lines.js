@@ -178,7 +178,7 @@ export function startLine(e) {
       w: 0,
       data: { from, to, arrow: 'end', dashed: false, label: '', text: '' },
     });
-    if (!it || it.error) return;
+    if (!it) return;
     state.view.items.push(it);
     drawLines();
     select(it.id);

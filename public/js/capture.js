@@ -25,7 +25,7 @@ function pointerWorld() {
 
 async function insert(body) {
   const it = await api.create({ canvasId: state.view.canvas.id, ...body });
-  if (!it || it.error) return null;
+  if (!it) return null;
   state.view.items.push(it);
   return it;
 }

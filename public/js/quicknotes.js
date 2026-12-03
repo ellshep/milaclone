@@ -970,6 +970,7 @@ async function createList() {
     w: defaultsFor('todo').w,
     data: { title: 'New list', tasks: [] },
   });
+  if (!created) return;
   qn.dirty = true;
   qn.lists.push({
     id: created.id,
@@ -985,15 +986,10 @@ async function createList() {
 }
 
 // Every save to the list lands before the delete, so Undo brings the list back
-// with its last edits; until then the list stays, and stays if one doesn't land.
+// with its last edits; until then the list stays, and stays if one doesn't land
+// or the delete fails.
 async function deleteList(list) {
-  try {
-    if (!(await saves.landed(list.id))) throw new Error('save not landed');
-    await api.remove(list.id);
-  } catch {
-    toast('Could not delete the list');
-    return;
-  }
+  if (!(await saves.landed(list.id)) || !(await api.remove(list.id))) return; // api.js already said why
   qn.lists = qn.lists.filter(l => l.id !== list.id);
   qn.dirty = true;
   goHome();

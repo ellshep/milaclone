@@ -22,7 +22,14 @@ async function templatesBoard() {
 export async function pickTemplate(at) {
   const holder = await templatesBoard();
   if (!holder) {
-    await api.create({ canvasId: state.rootCanvasId, type: 'board', x: 60, y: 60, data: { title: 'Templates' } });
+    const made = await api.create({
+      canvasId: state.rootCanvasId,
+      type: 'board',
+      x: 60,
+      y: 60,
+      data: { title: 'Templates' },
+    });
+    if (!made) return;
     if (state.view.canvas.id === state.rootCanvasId) await reloadView();
     toast('Made a Templates board on Home — put boards in it to use them as templates');
     return;

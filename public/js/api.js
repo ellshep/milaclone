@@ -93,14 +93,8 @@ export const api = {
   patchCanvas(id, body) {
     return write('/api/canvas/' + id, json('PATCH', body));
   },
-  async create(body) {
-    return (
-      await fetch('/api/item', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-    ).json();
+  create(body) {
+    return write('/api/item', json('POST', body));
   },
   // `keepalive` lets a save started while the page is closing still reach the server.
   patch(id, body, keepalive = false) {
@@ -114,8 +108,8 @@ export const api = {
   patchMany(updates) {
     return write('/api/items', json('PATCH', { updates }));
   },
-  async remove(id) {
-    return (await fetch('/api/item/' + id, { method: 'DELETE' })).json();
+  remove(id) {
+    return write('/api/item/' + id, { method: 'DELETE' });
   },
   restore(id) {
     return write('/api/item/' + id + '/restore', { method: 'POST' });
