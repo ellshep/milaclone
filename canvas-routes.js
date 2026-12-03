@@ -14,11 +14,10 @@ const {
   saveItem,
   breadcrumb,
   itemsForCanvas,
-  copyItemDeep,
-  moveItemDeep,
   RICH_TYPES,
   toRich,
 } = require('./db');
+const { copyItemDeep, moveItemDeep } = require('./copymove');
 const tasklist = require('./tasklist');
 
 const BOARD_ICONS = [

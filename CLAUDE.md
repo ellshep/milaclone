@@ -52,7 +52,7 @@ Node backend (`server.js` → `routes.js`, which mounts one module per area — 
 
 **The board/canvas duality is the trickiest invariant.** A `board` item on canvas A owns a child canvas B (`canvas-routes.js` POST `/api/item`). The card's title, color and icon live on the child canvas row: GET `/api/canvas/:id` adds `_childTitle`/`_childCount`/`_childColor`/`_childIcon`, and PATCH writes those fields through to the child canvas and strips them off `item.data`.
 
-**Deleting never removes rows.** `trashItemDeep` tags the item and its whole subtree with `trashedBy = <item id>`, and every prepared statement filters `trashedBy IS NULL`. Any new query or endpoint must do the same. Restore clears the tag (409 when the item's board is itself trashed); `DELETE /api/trash` hard-deletes and unlinks upload files no surviving item references. A `parentItemId` sent to PATCH must name a live `column` on the item's own canvas, or 400. Copy (`collectSubtree`) and move are server-side; move refuses a board inside itself.
+**Deleting never removes rows.** `trashItemDeep` tags the item and its whole subtree with `trashedBy = <item id>`, and every prepared statement filters `trashedBy IS NULL`. Any new query or endpoint must do the same. Restore clears the tag (409 when the item's board is itself trashed); `DELETE /api/trash` hard-deletes and unlinks upload files no surviving item references. A `parentItemId` sent to PATCH must name a live `column` on the item's own canvas, or 400. Copy and move (`copymove.js`) run server-side; move refuses a board inside itself.
 
 **Export/import round-trip:** `export-md.js` writes the Markdown shape `scripts/import-milanote-md.js` reads back — keep them in step (tested in `test/findkeep.api.test.js`).
 
