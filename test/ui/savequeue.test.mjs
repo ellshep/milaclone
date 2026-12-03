@@ -294,6 +294,16 @@ describe('save queue', () => {
     expect(q.pending()).toBe(false);
   });
 
+  // Issue #165: Quick notes deletes a list only once its saves have landed.
+  it('landed is false while a failed save waits to retry, true once it lands', async () => {
+    const { q, sent, local } = setup({ replies: [null] });
+    local.a.title = 'x';
+    q.edit('a', { title: 'x' });
+    expect(await q.landed('a')).toBe(false);
+    expect(await q.landed('a')).toBe(true);
+    expect(sent.map(s => s.body.data)).toEqual([{ title: 'x' }, { title: 'x' }]);
+  });
+
   it('a save without tasks leaves the task base alone', async () => {
     const { q, sent, server } = setup();
     q.track('a', [{ id: 't1', text: 'Milk' }]);
