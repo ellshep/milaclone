@@ -13,6 +13,7 @@ on:
       - 'docker-compose.yml'
       - 'tailscale/**'
       - 'tasks-api.js'
+      - 'tasks-input.js'
       - 'Dockerfile'
       - '.github/workflows/voice-addon.yml'
 
@@ -38,7 +39,7 @@ jobs:
           if [ "${{ github.event_name }}" != pull_request ]; then
             echo voice=true >> "$GITHUB_OUTPUT"
           elif git diff --name-only HEAD^1 HEAD | tee /dev/stderr \
-            | grep -E '^(addons/voice/|tailscale/|docker-compose\.yml$|tasks-api\.js$|Dockerfile$|\.github/workflows/voice-addon\.yml$)' > /dev/null; then
+            | grep -E '^(addons/voice/|tailscale/|docker-compose\.yml$|tasks-api\.js$|tasks-input\.js$|Dockerfile$|\.github/workflows/voice-addon\.yml$)' > /dev/null; then
             echo voice=true >> "$GITHUB_OUTPUT"
           else
             echo voice=false >> "$GITHUB_OUTPUT"
