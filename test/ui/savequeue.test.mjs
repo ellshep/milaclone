@@ -20,7 +20,7 @@ function setup({ replies = [] } = {}) {
   const q = createSaveQueue({
     send: server.send,
     delay: 400,
-    current: (id, key) => local[id][key],
+    current: (id, key) => local[id]?.[key],
     onSaved: (id, item, patch) => saved.push({ id, item, patch }),
   });
   return { q, sent, local, saved, server };
@@ -147,6 +147,30 @@ describe('save queue', () => {
     await inFlight;
     await q.flush('a');
     expect(sent[1].body.data).toEqual({ title: 'Newer', caption: 'Cap' });
+  });
+
+  // Issue #161: Quick notes drops a list from its copy as it deletes it, so a
+  // save still waiting to retry can no longer read the list there.
+  it('a retry after the surface dropped the item sends the failed task edit with its base', async () => {
+    const { q, sent, local } = setup({ replies: [null] });
+    q.track('a', [{ id: 't1', text: 'Milk', status: 'open' }]);
+    local.a.tasks = [
+      { id: 't1', text: 'Milk', status: 'open' },
+      { id: 't2', text: 'Bread', status: 'open' },
+    ];
+    q.edit('a', { tasks: local.a.tasks });
+    await q.flush('a');
+    delete local.a;
+    await q.flush('a');
+    expect(sent[1].body).toEqual({
+      data: {
+        tasks: [
+          { id: 't1', text: 'Milk', status: 'open' },
+          { id: 't2', text: 'Bread', status: 'open' },
+        ],
+      },
+      baseTasks: [{ id: 't1', text: 'Milk', status: 'open' }],
+    });
   });
 
   it('does not retry a rejected save', async () => {
