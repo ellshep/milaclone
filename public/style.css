@@ -1996,12 +1996,15 @@ textarea {
   .mf-board-actions::-webkit-scrollbar {
     display: none;
   }
+  /* A board card's five buttons and Done share a 375 px phone's width;
+     narrower screens scroll the row. */
   .mf-bact {
     border: none;
     background: none;
     color: var(--ink);
-    flex: 0 0 auto;
-    width: 68px;
+    flex: 1 1 0;
+    min-width: 52px;
+    max-width: 68px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -2009,6 +2012,9 @@ textarea {
     font-size: 12px;
     font-weight: 600;
     padding: 0;
+  }
+  .mf-bact[hidden] {
+    display: none;
   }
   .mf-bact-swatch,
   .mf-bact-icon,
@@ -3772,6 +3778,9 @@ body.filter-hide .item.filtered-out {
   padding: 6px;
   overflow: auto;
 }
+#labelDialog .mf-done {
+  display: none;
+}
 #labelNew {
   margin: 6px 12px 14px;
   padding: 8px 10px;
@@ -3780,4 +3789,36 @@ body.filter-hide .item.filtered-out {
   background: var(--card-bg);
   color: var(--ink);
   font: 14px var(--sans);
+}
+
+@media (max-width: 768px) {
+  /* The Labels picker as a bottom sheet, its field above the list so it stays
+     in sight when the keyboard caps the sheet (mobile.js lifts it above). */
+  #labelDialog {
+    width: 100%;
+    max-width: none;
+    max-height: 75dvh;
+    margin: auto 0 0;
+    border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  #labelDialog .top-phone {
+    display: none;
+  }
+  #labelDialog .mf-done {
+    display: block;
+  }
+  #labelNew {
+    order: 1;
+    font-size: 16px;
+  }
+  #labelList {
+    order: 2;
+    padding-bottom: 12px;
+  }
+  #labelList .filter-row {
+    padding: 11px 12px;
+    font-size: 16px;
+  }
 }

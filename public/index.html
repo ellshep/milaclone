@@ -208,6 +208,10 @@
             <span class="mf-bact-swatch" id="mfBoardSwatch"></span>
             <span>Color</span>
           </button>
+          <button type="button" class="mf-bact" id="mfBoardLabels">
+            <span class="mf-bact-glyph"><i data-lucide="tag"></i></span>
+            <span>Labels</span>
+          </button>
           <button type="button" class="mf-bact" id="mfBoardIcon">
             <span class="mf-bact-icon" id="mfBoardIconGlyph"></span>
             <span>Icon</span>
@@ -437,9 +441,10 @@
       <form method="dialog" class="trash-head">
         <h2 id="labelTitle">Labels</h2>
         <button class="top-phone" aria-label="Close"><i data-lucide="x"></i></button>
+        <button class="mf-done">Done</button>
       </form>
       <div id="labelList"></div>
-      <input id="labelNew" placeholder="New label — press Return" maxlength="40" aria-label="New label" />
+      <input id="labelNew" placeholder="Enter label name…" maxlength="40" aria-label="New label" />
     </dialog>
 
     <div id="exportMenu" role="menu" hidden>

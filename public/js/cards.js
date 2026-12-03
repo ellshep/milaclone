@@ -840,6 +840,6 @@ export function refreshItem(it) {
       if (ke) elMap.set(k.id, ke);
     }
   }
-  if (it.type === 'board' && it.id === state.selectedId) updateSelectionChrome();
+  if (it.id === state.selectedId) updateSelectionChrome(); // repaints the phone footer swatch
   applyFilter(); // after elMap holds the fresh column children
 }
