@@ -123,8 +123,13 @@ export const api = {
   copy(id, to) {
     return write('/api/item/' + id + '/copy', json('POST', to));
   },
-  move(id, to) {
-    return write('/api/item/' + id + '/move', json('POST', to));
+  // Several cards in one request ({ canvasId, items: [{ id, x, y }] }), so lines
+  // between them travel too. Resolves { items } in request order.
+  copyItems(body) {
+    return write('/api/items/copy', json('POST', body));
+  },
+  moveItems(body) {
+    return write('/api/items/move', json('POST', body));
   },
   // null when the server can't be reached or errors.
   async trash() {
