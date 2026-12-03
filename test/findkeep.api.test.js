@@ -69,6 +69,13 @@ async function sampleBoard(title) {
     y: 300,
     data: { url: 'https://en.wikipedia.org/wiki/Foo_(bar)', title: 'Example' },
   });
+  // #181: a pinned comment with two entries, one over two lines.
+  const entries = [
+    { id: 'e1', author: 'Ada', at: 1764633600000, text: 'Check the numbers' },
+    { id: 'e2', author: 'Ben', at: 1764637200000, text: 'Done.\nTotals match' },
+  ];
+  const text = entries.map(e => e.text).join('\n');
+  await post({ canvasId: c, type: 'comment', x: 540, y: 0, data: { anchor: { x: 540, y: 0 }, entries, text } });
   const col = await post({ canvasId: c, type: 'column', x: 0, y: 600, data: { title: 'Col' } });
   await post({ canvasId: c, type: 'note', parentItemId: col.id, y: 0, data: { body: 'in a column' } });
   const nested = await post({ canvasId: c, type: 'board', x: 600, y: 0, data: { title: 'Deep dive' } });
@@ -107,7 +114,8 @@ test('F5.2 export then import gives back the same titles, text and tasks', async
 
   const file = path.join(TMP, 'export.md');
   fs.writeFileSync(file, md);
-  assert.equal(await importFile(base, await root(), file, { boards: 0, notes: 0, todos: 0, links: 0 }), 'Round trip');
+  const stats = { boards: 0, notes: 0, todos: 0, links: 0, pins: 0 };
+  assert.equal(await importFile(base, await root(), file, stats), 'Round trip');
 
   const shape = async cid => {
     const items = (await json('GET', '/api/canvas/' + cid)).items;
@@ -119,6 +127,9 @@ test('F5.2 export then import gives back the same titles, text and tasks', async
       todos: items.filter(i => i.type === 'todo').map(i => [i.data.title, i.data.tasks.map(t => [t.text, t.status])]),
       links: items.filter(i => i.type === 'link').map(i => [i.data.title, decodeURI(i.data.url)]), // parens arrive %-encoded
       boards: items.filter(i => i.type === 'board').map(i => i._childTitle),
+      pins: items
+        .filter(i => i.type === 'comment')
+        .map(i => [i.data.text, i.data.entries.map(e => [e.author, e.at, e.text])]),
     };
   };
   const original = await shape(canvasId);

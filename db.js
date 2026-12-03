@@ -68,10 +68,11 @@ const stmt = {
     `SELECT * FROM items WHERE canvasId = ? AND ${LIVE} ORDER BY COALESCE(z, 0), createdAt, id`
   ),
   itemsByParent: db.prepare(`SELECT * FROM items WHERE parentItemId = ? AND ${LIVE}`),
-  // Live lines with an end attached to any of the ids (a JSON array).
-  linesTo: db.prepare(`SELECT * FROM items WHERE type = 'line' AND ${LIVE}
+  // Live lines with an end, and pinned comments with their anchor, on any of the ids (a JSON array).
+  attachedTo: db.prepare(`SELECT * FROM items WHERE type IN ('line', 'comment') AND ${LIVE}
                        AND (json_extract(data, '$.from.id') IN (SELECT value FROM json_each(@ids))
-                         OR json_extract(data, '$.to.id') IN (SELECT value FROM json_each(@ids)))`),
+                         OR json_extract(data, '$.to.id') IN (SELECT value FROM json_each(@ids))
+                         OR json_extract(data, '$.anchor.id') IN (SELECT value FROM json_each(@ids)))`),
   todoItems: db.prepare(`SELECT * FROM items WHERE type = 'todo' AND ${LIVE} ORDER BY createdAt, id`),
   itemsByCanvas: db.prepare(`SELECT * FROM items WHERE canvasId = ? AND ${LIVE}`),
   maxZ: db.prepare(`SELECT MAX(z) AS m FROM items`),
@@ -87,7 +88,7 @@ const stmt = {
   // Trash: rows a delete started from (trashedBy = own id), newest first.
   trashRoots: db.prepare(`SELECT * FROM items WHERE trashedBy = id ORDER BY trashedAt DESC, id`),
   anyItem: db.prepare(`SELECT * FROM items WHERE id = ?`),
-  trashedLines: db.prepare(`SELECT * FROM items WHERE type = 'line' AND trashedBy = ?`),
+  trashedAttached: db.prepare(`SELECT * FROM items WHERE type IN ('line', 'comment') AND trashedBy = ?`),
   anyCanvas: db.prepare(`SELECT * FROM canvases WHERE id = ?`),
   freeFromColumn: db.prepare(`UPDATE items SET parentItemId = NULL, x = ?, y = ? WHERE id = ?`),
   trashedSrcs: db.prepare(
@@ -185,19 +186,24 @@ function collectSubtree(itemId) {
     for (const r of stmt.itemsByCanvas.all(cid)) if (!r.parentItemId) addItem(r);
   };
   addItem(stmt.getItem.get(itemId));
-  // Lines attached to any of these cards belong to the subtree too, so they're
-  // trashed, restored and purged with their cards instead of lingering unseen.
+  // Lines and pinned comments attached to any of these cards belong to the subtree
+  // too, so they're trashed, restored, purged and copied with their cards instead
+  // of lingering unseen.
   const ids = JSON.stringify(items.map(r => r.id));
-  for (const r of stmt.linesTo.all({ ids })) addItem(r);
+  for (const r of stmt.attachedTo.all({ ids })) addItem(r);
   return { items, canvases };
 }
 
-// A copied or moved line keeps only ends inside the subtree: one still attached
-// to a card left behind would point across boards (and never draw).
+// The ends that attach an item to cards: a line's two, a pinned comment's anchor
+// (both `{ id }` or a free `{ x, y }`).
+const ENDS = ['from', 'to', 'anchor'];
+
+// A copied or moved line or pin keeps only ends inside the subtree: one still
+// attached to a card left behind would point across boards (and never draw).
 const strandedLine = (r, inside) => {
-  if (r.type !== 'line') return false;
+  if (r.type !== 'line' && r.type !== 'comment') return false;
   const d = r.data ? JSON.parse(r.data) : {};
-  return [d.from, d.to].some(e => e && e.id && !inside.has(e.id));
+  return ENDS.some(k => d[k] && d[k].id && !inside.has(d[k].id));
 };
 
 // Where a card sits on its board: its own spot, or its column's if it's in one.
@@ -216,7 +222,7 @@ const cardSpot = (r, rowOf) => {
 // board, so the line would turn invisible and unselectable.
 function freeLineEnds(r, away, spot) {
   const data = JSON.parse(r.data);
-  const ends = ['from', 'to'].filter(k => data[k]?.id && away(data[k].id));
+  const ends = ENDS.filter(k => data[k]?.id && away(data[k].id));
   for (const k of ends) data[k] = spot(data[k].id);
   if (ends.length) stmt.updateItem.run({ ...r, data: JSON.stringify(data) });
 }
@@ -236,7 +242,7 @@ function trashItemDeep(itemId) {
 // another board meanwhile comes back with that end free at the card's spot
 // (its old spot on this board isn't kept).
 function restoreItem(itemId) {
-  const lines = stmt.trashedLines.all(itemId);
+  const lines = stmt.trashedAttached.all(itemId);
   const n = stmt.restoreItems.run(itemId).changes + stmt.restoreCanvases.run(itemId).changes;
   const live = id => stmt.getItem.get(id);
   // An end on a card still in the trash stays attached: restoring that card draws it again.
@@ -286,10 +292,12 @@ function copyItemDeep(itemId, canvasId, x, y) {
     if (!isRoot && strandedLine(r, map)) return;
     const data = r.data ? JSON.parse(r.data) : {};
     if (data.childCanvasId) data.childCanvasId = map.get(data.childCanvasId);
+    // A pin copied without its card is pinned to the board where the copy lands.
+    if (isRoot && data.anchor) data.anchor = { x, y };
     if (Array.isArray(data.tasks)) data.tasks = copyTasks(data.tasks, () => id('t_'));
     // A shortcut to a board copied alongside it opens the copy, not the original.
     if (map.has(data.targetCanvasId)) data.targetCanvasId = map.get(data.targetCanvasId);
-    for (const end of [data.from, data.to]) if (end && map.has(end.id)) end.id = map.get(end.id);
+    for (const end of ENDS.map(k => data[k])) if (end && map.has(end.id)) end.id = map.get(end.id);
     stmt.insertItem.run({
       ...r,
       id: map.get(r.id),
@@ -323,6 +331,7 @@ function moveItemDeep(itemId, canvasId, x, y) {
     }
     const it = rowToItem(r);
     if (r.id === itemId) Object.assign(it, { x, y, parentItemId: null, z: Math.max(0, stmt.maxZ.get().m || 0) + 1 });
+    if (r.id === itemId && it.data.anchor) it.data.anchor = { x, y }; // a pin moved alone stays where it lands
     it.canvasId = canvasId;
     stmt.updateItem.run({ ...it, data: JSON.stringify(it.data) });
     if (it.type === 'board' && it.data.childCanvasId) stmt.setCanvasParent.run(canvasId, it.data.childCanvasId);
@@ -343,6 +352,7 @@ const docText = n =>
   n.type === 'text' ? n.text || '' : (n.content || []).map(docText).join(n.type === 'doc' ? '\n' : '');
 
 function toRich(data) {
+  if (data.anchor) return data; // a pinned comment keeps plain-text entries (#181)
   if (data.doc) return typeof data.text === 'string' ? data : { ...data, text: docText(data.doc).trim() };
   const { title, body, ...rest } = data;
   const text = String(body ?? rest.text ?? '');
@@ -369,7 +379,10 @@ function migrateRows(name, rows, fix) {
 // Converts every note/comment still on title + body (trashed ones too).
 function migrateRichText() {
   const rows = db
-    .prepare("SELECT id, data FROM items WHERE type IN ('note', 'comment') AND json_extract(data, '$.doc') IS NULL")
+    .prepare(
+      `SELECT id, data FROM items WHERE type IN ('note', 'comment') AND json_extract(data, '$.doc') IS NULL
+         AND json_extract(data, '$.anchor') IS NULL`
+    )
     .all();
   return migrateRows('richtext', rows, toRich);
 }

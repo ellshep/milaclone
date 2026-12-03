@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { api } from './api.js';
-import { lucideEl, refreshIcons, toast } from './util.js';
+import { lucideEl, refreshIcons, toast, ago } from './util.js';
 import { forgetUndo } from './editing.js';
 import { reloadView } from './nav.js';
 
@@ -21,14 +21,6 @@ const ICONS = {
   agent: 'bot',
 };
 const el = id => document.getElementById(id);
-const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-function ago(ts) {
-  const mins = Math.round((ts - Date.now()) / 60000);
-  if (mins > -60) return rtf.format(mins, 'minute');
-  if (mins > -1440) return rtf.format(Math.round(mins / 60), 'hour');
-  return rtf.format(Math.round(mins / 1440), 'day');
-}
 
 function row(entry) {
   const li = document.createElement('li');

@@ -103,6 +103,9 @@ function mdCard(sourceId, b, pos) {
   const card = { sourceId, ...pos, w: 240 };
   if (b.kind === 'todo') return { ...card, type: 'todo', data: { title: b.title, tasks: b.tasks } };
   if (b.kind === 'link') return { ...card, type: 'link', color: 'blue', data: { url: b.url, title: b.title } };
+  if (b.kind === 'pin') {
+    return { ...card, type: 'comment', w: 220, data: { anchor: { ...pos }, entries: b.entries, text: b.text } };
+  }
   if (b.kind === 'image') {
     return { ...card, type: 'image', w: 280, data: b.alt ? { caption: b.alt } : {}, file: { url: b.url, name: b.alt } };
   }

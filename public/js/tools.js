@@ -8,6 +8,7 @@ import { createAt, defaultsFor } from './create.js';
 import { deselect, selectIds } from './editing.js';
 import { elMap } from './state.js';
 import { startLine } from './lines.js';
+import { startPin } from './pins.js';
 import { pickTemplate } from './templates.js';
 
 // Toolbar arming, canvas panning + placing new cards, and file/image uploads.
@@ -17,7 +18,11 @@ export function arm(tool, btn) {
   state.armed = tool;
   dom.stage.classList.add('armed');
   btn.classList.add('armed');
-  const hint = { line: 'Drag from a card or point to another', template: 'Tap where the copy should go' };
+  const hint = {
+    line: 'Drag from a card or point to another',
+    template: 'Tap where the copy should go',
+    pin: 'Tap a card or a spot to pin a comment',
+  };
   toast(hint[tool] || 'Tap the canvas to place your ' + tool);
 }
 
@@ -117,6 +122,7 @@ export function initTools() {
       const t = state.armed;
       disarm();
       if (t === 'line') return e.button === 0 && startLine(e);
+      if (t === 'pin') return e.button === 0 && startPin(e);
       if (t === 'template') return pickTemplate(w);
       if (t === 'image') {
         state.pendingImageWorld = w;

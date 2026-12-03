@@ -5,6 +5,7 @@ import { colorVar, labelColor } from './util.js';
 import { saveData, selectedItems } from './editing.js';
 import { refreshItem } from './cards.js';
 import { drawLines } from './lines.js';
+import { isPin } from './pins.js';
 
 // Labels (F7.7): `data.labels` is a list of names on any card (lines aside); a
 // name's colour comes from labelColor. The topbar Filter dims (or hides) the
@@ -14,7 +15,7 @@ import { drawLines } from './lines.js';
 const el = id => document.getElementById(id);
 const filter = { labels: new Set(), hide: false };
 const labelsOf = it => (Array.isArray(it.data.labels) ? it.data.labels : []);
-const labelled = it => it.type !== 'line';
+const labelled = it => it.type !== 'line' && !isPin(it);
 
 function boardLabels() {
   const all = new Set();
