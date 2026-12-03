@@ -12,7 +12,7 @@
 
 const crypto = require('crypto');
 const express = require('express');
-const { db, stmt, id, rootCanvasId, rowToItem, breadcrumb, inboxCard, INBOX_KEY } = require('./db');
+const { db, stmt, id, rootCanvasId, rowToItem, saveItem, breadcrumb, inboxCard, INBOX_KEY } = require('./db');
 const { STATUSES, normTask, isBlank, isOpen, newTask, moveTask, setStatus, applyRanks } = require('./tasklist');
 const { focusView, digestView, parseLimit, inTemplates, hasLabel, LIMIT_MAX } = require('./focus');
 const {
@@ -64,22 +64,6 @@ const normTitle = s =>
 
 const todoCards = () => stmt.todoItems.all().map(rowToItem);
 const tasksOf = card => (Array.isArray(card.data.tasks) ? card.data.tasks : []);
-
-function saveCard(card) {
-  stmt.updateItem.run({
-    id: card.id,
-    canvasId: card.canvasId,
-    parentItemId: card.parentItemId ?? null,
-    type: card.type,
-    x: card.x,
-    y: card.y,
-    w: card.w,
-    h: card.h ?? null,
-    z: card.z,
-    color: card.color ?? null,
-    data: JSON.stringify(card.data),
-  });
-}
 
 const listView = (task, card) => {
   const { status, statusAt } = normTask(task);
@@ -162,7 +146,7 @@ router.post(
         id('t_')
       );
       card.data.tasks = tasksOf(card).concat([task]);
-      saveCard(card);
+      saveItem(card);
       return { status: 201, body: { task: listView(task, card), created: true } };
     })();
 
@@ -256,7 +240,7 @@ router.put(
       const out = new Set();
       for (const card of todoCards()) {
         const r = applyRanks(tasksOf(card), ranks, now);
-        if (r.changed) saveCard(card);
+        if (r.changed) saveItem(card);
         for (const taskId of r.written) out.add(taskId);
       }
       const cards = todoCards();
@@ -282,8 +266,8 @@ router.put(
           continue;
         }
         moveTask(card, dest, task, 'ranker', m.reason, now);
-        saveCard(card);
-        saveCard(dest);
+        saveItem(card);
+        saveItem(dest);
         filed++;
         log('task.move', { taskId: m.id, from: card.id, listId: dest.id, by: 'ranker' });
       }
@@ -333,12 +317,12 @@ router.patch(
       Object.assign(task, patch);
       if (status) setStatus(task, status, Date.now());
       if (!dest || dest.id === card.id) {
-        saveCard(card);
+        saveItem(card);
         return { task: listView(task, card) };
       }
       moveTask(card, dest, task, move.movedBy, move.moveReason);
-      saveCard(card);
-      saveCard(dest);
+      saveItem(card);
+      saveItem(dest);
       return { task: listView(task, dest), moved: true };
     })();
     if (!out) return res.status(404).json({ error: 'not found' });

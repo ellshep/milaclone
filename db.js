@@ -144,6 +144,24 @@ function rowToItem(row) {
   return { ...row, data };
 }
 
+// The write half of `rowToItem`: stores an item whose `data` is an object.
+// Every write of an existing item row goes through here.
+function saveItem(it) {
+  stmt.updateItem.run({
+    id: it.id,
+    canvasId: it.canvasId,
+    parentItemId: it.parentItemId ?? null,
+    type: it.type,
+    x: it.x,
+    y: it.y,
+    w: it.w,
+    h: it.h ?? null,
+    z: it.z,
+    color: it.color ?? null,
+    data: JSON.stringify(it.data),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -224,7 +242,7 @@ function freeLineEnds(r, away, spot) {
   const data = JSON.parse(r.data);
   const ends = ENDS.filter(k => data[k]?.id && away(data[k].id));
   for (const k of ends) data[k] = spot(data[k].id);
-  if (ends.length) stmt.updateItem.run({ ...r, data: JSON.stringify(data) });
+  if (ends.length) saveItem({ ...r, data });
 }
 
 // Move an item and its subtree to the trash. Rows are tagged with the item's id
@@ -333,7 +351,7 @@ function moveItemDeep(itemId, canvasId, x, y) {
     if (r.id === itemId) Object.assign(it, { x, y, parentItemId: null, z: Math.max(0, stmt.maxZ.get().m || 0) + 1 });
     if (r.id === itemId && it.data.anchor) it.data.anchor = { x, y }; // a pin moved alone stays where it lands
     it.canvasId = canvasId;
-    stmt.updateItem.run({ ...it, data: JSON.stringify(it.data) });
+    saveItem(it);
     if (it.type === 'board' && it.data.childCanvasId) stmt.setCanvasParent.run(canvasId, it.data.childCanvasId);
   }
   return true;
@@ -478,6 +496,7 @@ module.exports = {
   id,
   rootCanvasId,
   rowToItem,
+  saveItem,
   breadcrumb,
   itemsForCanvas,
   trashItemDeep,
