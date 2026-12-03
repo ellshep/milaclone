@@ -17,7 +17,9 @@
 // newer edit can have replaced, goes out with its base. After `retryDelay`
 // gives up (null) the edit stays queued for the next edit or flush. A rejected
 // save is not retried. An item counts as pending from its first edit until a
-// save lands or is rejected, including while in flight.
+// save lands or is rejected, including while in flight. A flush also waits for
+// the item's saves already in flight, so a caller that deletes the item or
+// closes the surface acts only after its last save has landed.
 //
 // The server is reached through `send(id, body, keepalive)`, which resolves to
 // the saved item, `null` (failed, worth retrying) or `false` (rejected): the
@@ -58,6 +60,7 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
   const bases = new Map(); // id -> task list as last received
   const stale = new Map(); // id -> fields whose failed value must be re-read before sending
   const inflight = new Map(); // id -> saves sent and not yet answered
+  const running = new Map(); // id -> saves started and not yet finished, answer handled
 
   const isPending = id => pending.has(id) || inflight.has(id);
 
@@ -77,6 +80,20 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
     );
   }
 
+  // Start a save of the item's queued fields, if any. Resolves once every save
+  // of the item started so far has finished, a debounced one included.
+  function flushOne(id, keepalive = false) {
+    if (pending.has(id)) {
+      const saves = running.get(id) || new Set();
+      const save = sendOne(id, keepalive).finally(() => {
+        saves.delete(save);
+        if (!saves.size) running.delete(id);
+      });
+      running.set(id, saves.add(save));
+    }
+    return Promise.all(running.get(id) || []);
+  }
+
   function requeue(id, patch) {
     const newer = pending.has(id); // a newer edit keeps its own, sooner debounce
     const p = pending.get(id) || {};
@@ -90,9 +107,8 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
     if (!newer && wait !== null) schedule(id, wait);
   }
 
-  async function flushOne(id, keepalive = false) {
+  async function sendOne(id, keepalive) {
     const patch = pending.get(id);
-    if (!patch) return;
     pending.delete(id);
     clearTimeout(timers.get(id));
     timers.delete(id);
@@ -131,9 +147,10 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
     track(id, tasks) {
       bases.set(id, clone(tasks || []));
     },
-    // Send queued edits now: one item, or every item when `id` is omitted.
+    // Send queued edits now and wait for them and any save already in flight:
+    // one item, or every item when `id` is omitted.
     flush(id, { keepalive = false } = {}) {
-      const ids = id === undefined ? [...pending.keys()] : [id];
+      const ids = id === undefined ? [...new Set([...pending.keys(), ...running.keys()])] : [id];
       return Promise.all(ids.map(i => flushOne(i, keepalive)));
     },
     // Take an item's queued fields out of the queue, e.g. to send them in a

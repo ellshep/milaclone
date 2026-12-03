@@ -267,6 +267,33 @@ describe('save queue', () => {
     expect(q.pending()).toBe(false);
   });
 
+  // Issue #166: deleting a card or closing Quick notes flushes first, and must
+  // not act until a save the debounce already sent has landed.
+  it.each([
+    ['the item', 'a'],
+    ['every item', undefined],
+  ])('a flush of %s waits for a save already in flight', async (_, id) => {
+    const { q, sent, server } = setup();
+    let land;
+    server.send.mockImplementationOnce(async (sid, body) => {
+      sent.push({ id: sid, body });
+      return new Promise(r => (land = () => r({ id: sid, data: body.data })));
+    });
+    q.edit('a', { title: 'Typed' });
+    await vi.advanceTimersByTimeAsync(400); // the debounce sends it
+    expect(sent).toHaveLength(1);
+
+    let flushed = false;
+    const flush = q.flush(id).then(() => (flushed = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flushed).toBe(false);
+    expect(sent).toHaveLength(1); // nothing new to send
+
+    land();
+    await flush;
+    expect(q.pending()).toBe(false);
+  });
+
   it('a save without tasks leaves the task base alone', async () => {
     const { q, sent, server } = setup();
     q.track('a', [{ id: 't1', text: 'Milk' }]);
