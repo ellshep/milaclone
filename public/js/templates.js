@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import { api } from './api.js';
 import { toast } from './util.js';
-import { reloadView } from './main.js';
+import { reloadView } from './nav.js';
 import { select } from './editing.js';
 
 // Templates (F7.6) are ordinary boards kept inside a board named "Templates" on

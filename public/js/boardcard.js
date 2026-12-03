@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import { colorVar, lucideEl, autoGrow, toast } from './util.js';
 import { select, enterEdit, exitEdit, saveData } from './editing.js';
-import { openCanvas } from './main.js';
+import { openCanvas } from './nav.js';
 
 // Board and shortcut cards: a coloured icon tile, the name and a count; a
 // double-click (or a touch double-tap) opens the board. `makeField` is cards.js's

@@ -2,9 +2,8 @@
 
 import { state, dom, elMap } from './state.js';
 import { api } from './api.js';
-import { refreshIcons, toast, GRID, isTyping } from './util.js';
-import { loadCam, applyCam, initViewport, zoomBy, zoomToFit, resetZoom } from './viewport.js';
-import { render, renderCrumbs } from './cards.js';
+import { refreshIcons, GRID, isTyping } from './util.js';
+import { initViewport, zoomBy, zoomToFit, resetZoom } from './viewport.js';
 import {
   deselect,
   renameSelected,
@@ -16,70 +15,25 @@ import {
   selectIds,
 } from './editing.js';
 import { closePalette, closeCtx } from './menus.js';
+import { initNav, openCanvas, reloadView } from './nav.js';
 import { duplicateSelected } from './clipboard.js';
 import { nudgeSelection } from './drag.js';
 import { arm, disarm, initTools } from './tools.js';
-import { initMobile, updateMobileChrome } from './mobile.js';
-import { initBoardChrome, updateSelectionChrome } from './boardchrome.js';
+import { initMobile } from './mobile.js';
+import { initBoardChrome } from './boardchrome.js';
 import { initQuickNotes, isQuickNotesOpen } from './quicknotes.js';
 import { initTrash } from './trash.js';
 import { initCapture } from './capture.js';
 import { initLightbox } from './lightbox.js';
 import { initDocument } from './document.js';
 import { initLines } from './lines.js';
-import { initLabels, resetFilter } from './labels.js';
+import { initLabels } from './labels.js';
 import { initSearch, openSearch } from './search.js';
 import { initExport } from './export.js';
 
-// Entry point: canvas loading/navigation, global keyboard + pointer handling,
-// and boot. Wiring for the viewport and toolbar lives in their own modules and
-// is activated here.
-
-// Each board visit is a history entry, so browser Back/Forward walk between
-// boards. `replace` is for the initial load and fallbacks that shouldn't add one.
-// A later call wins: fast Back presses can overlap, and a stale fetch finishing
-// last must not push its board back over the newer one.
-let navSeq = 0;
-let navTarget = null; // the board being opened, which may not be state.view yet
-export async function openCanvas(id, { replace = false } = {}) {
-  const seq = ++navSeq;
-  navTarget = id;
-  const hashAtStart = location.hash;
-  const view = await api.canvas(id);
-  if (seq !== navSeq) return;
-  // The URL moved to another board meanwhile (its hashchange event is still
-  // queued): that navigation wins, so don't overwrite its hash with ours.
-  if (location.hash !== hashAtStart && location.hash.slice(1) !== id) return;
-  const prevId = state.view.canvas?.id;
-  state.view = view;
-  if (state.view.error) {
-    if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
-    toast('Board not found');
-    return;
-  }
-  if (prevId !== id) resetFilter(); // a filter belongs to its board
-  state.cam = loadCam(id);
-  selectIds([]);
-  state.editingId = null;
-  closeCtx();
-  renderCrumbs();
-  updateMobileChrome();
-  updateSelectionChrome();
-  render();
-  applyCam();
-  const i = (history.state?.i ?? 0) + (replace ? 0 : 1);
-  if (location.hash.slice(1) !== id) history[replace ? 'replaceState' : 'pushState']({ i }, '', '#' + id);
-}
-
-// Re-fetch the current board after a server-side change (paste, restore) without
-// moving the camera.
-export async function reloadView() {
-  const v = await api.canvas(state.view.canvas.id);
-  if (v.error) return;
-  state.view = v;
-  render();
-  updateSelectionChrome();
-}
+// Entry point: global keyboard + pointer handling and boot. Navigation lives in
+// nav.js; wiring for the viewport and toolbar lives in their own modules and is
+// activated here.
 
 document.addEventListener('keydown', e => {
   if (isQuickNotesOpen()) return; // Quick notes owns the keyboard while it's up
@@ -217,13 +171,7 @@ const endSpacePan = () => {
 document.addEventListener('keyup', e => e.key === ' ' && endSpacePan());
 window.addEventListener('blur', endSpacePan);
 
-window.addEventListener('hashchange', () => {
-  const id = location.hash.slice(1);
-  // Compare with the pending target, not state.view: a fast second Back can land on
-  // the board still shown while the first Back's fetch is in flight.
-  if (id && id !== navTarget) openCanvas(id);
-});
-
+initNav();
 initViewport();
 initMobile();
 initBoardChrome();

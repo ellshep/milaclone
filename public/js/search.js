@@ -6,7 +6,7 @@ import { lucideEl, refreshIcons } from './util.js';
 import { applyCam } from './viewport.js';
 import { selectIds, saveData } from './editing.js';
 import { refreshItem } from './cards.js';
-import { openCanvas } from './main.js';
+import { openCanvas } from './nav.js';
 
 // Global search (cmd+K / the topbar button): a <dialog> listing boards and cards
 // whose text matches, each with its board path. Picking one opens its board and,

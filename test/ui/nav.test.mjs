@@ -1,0 +1,147 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { state } from '../../public/js/state.js';
+
+// Issue #156: navigation moved out of main.js so the modules that navigate can be
+// imported and unit-tested without booting the app. Views below are real
+// GET /api/canvas/:id answers from a fresh board.
+const HOME = {
+  canvas: { id: 'c_Mdw_eBugqEbl', title: 'Home', parentCanvasId: null, color: 'slate', icon: null },
+  items: [
+    {
+      id: 'i_7p2D0Okt5x6J',
+      canvasId: 'c_Mdw_eBugqEbl',
+      parentItemId: null,
+      type: 'board',
+      x: 60,
+      y: 60,
+      w: 120,
+      h: 120,
+      z: 1,
+      color: null,
+      data: { childCanvasId: 'c_RSUfsf8PUv-N' },
+      _childTitle: 'Recipes',
+      _childCount: 0,
+      _childColor: 'slate',
+      _childIcon: 'house',
+      _childAgentAccess: false,
+    },
+  ],
+  breadcrumb: [{ id: 'c_Mdw_eBugqEbl', title: 'Home' }],
+};
+const RECIPES = {
+  canvas: { id: 'c_RSUfsf8PUv-N', title: 'Recipes', parentCanvasId: 'c_Mdw_eBugqEbl', color: 'slate', icon: 'house' },
+  items: [],
+  breadcrumb: [
+    { id: 'c_Mdw_eBugqEbl', title: 'Home' },
+    { id: 'c_RSUfsf8PUv-N', title: 'Recipes' },
+  ],
+};
+const VIEWS = { [HOME.canvas.id]: HOME, [RECIPES.canvas.id]: RECIPES };
+
+// Answers /api/canvas/<id> like the server. A board in `held` keeps its answer
+// back until released, to order overlapping navigations.
+let held = {};
+const fetch = vi.fn(async url => {
+  const id = url.split('/').pop();
+  if (held[id]) await held[id].promise;
+  const body = VIEWS[id] ? structuredClone(VIEWS[id]) : { error: 'not found' };
+  return { ok: !!VIEWS[id], json: async () => body };
+});
+// Stubbed before the app's modules load, so a boot on import would show up here.
+vi.stubGlobal('fetch', fetch);
+const navigating = [
+  'boardcard',
+  'cards',
+  'clipboard',
+  'editing',
+  'mobile',
+  'quicknotes',
+  'search',
+  'templates',
+  'trash',
+];
+await Promise.all(navigating.map(m => import(`../../public/js/${m}.js`)));
+const bootFetches = fetch.mock.calls.length;
+const { openCanvas, reloadView, initNav } = await import('../../public/js/nav.js');
+
+const crumbs = () => [...document.querySelectorAll('#crumbs .crumb')].map(c => c.textContent.trim());
+
+beforeEach(() => {
+  held = {};
+  fetch.mockClear();
+  history.replaceState(null, '', '/');
+  state.rootCanvasId = HOME.canvas.id;
+  state.view = { canvas: null, items: [], breadcrumb: [] };
+});
+
+describe('modules that navigate', () => {
+  it('load without booting the app', () => {
+    expect(bootFetches).toBe(0); // main.js's boot fetches /api/root first
+  });
+});
+
+describe('openCanvas', () => {
+  it('shows the board and adds a history entry for it', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    await openCanvas(RECIPES.canvas.id);
+    expect(state.view.canvas.title).toBe('Recipes');
+    expect(crumbs()).toEqual(['Home', 'Recipes']);
+    expect(location.hash).toBe('#c_RSUfsf8PUv-N');
+    expect(history.state).toEqual({ i: 1 });
+  });
+
+  it('lets a later navigation win over an earlier one that answers last', async () => {
+    const slow = (held[RECIPES.canvas.id] = Promise.withResolvers());
+    const first = openCanvas(RECIPES.canvas.id);
+    await openCanvas(HOME.canvas.id);
+    slow.resolve();
+    await first;
+    expect(state.view.canvas.title).toBe('Home');
+    expect(location.hash).toBe('#c_Mdw_eBugqEbl');
+  });
+
+  it('keeps a board the URL moved to while the fetch was in flight', async () => {
+    const slow = (held[RECIPES.canvas.id] = Promise.withResolvers());
+    const pending = openCanvas(RECIPES.canvas.id);
+    history.pushState(null, '', '#c_Mdw_eBugqEbl');
+    slow.resolve();
+    await pending;
+    expect(state.view.canvas).toBeNull();
+    expect(location.hash).toBe('#c_Mdw_eBugqEbl');
+  });
+
+  it('falls back to Home for a board that is gone', async () => {
+    await openCanvas('c_trashedBoard1');
+    expect(state.view.canvas.title).toBe('Home');
+    expect(location.hash).toBe('#c_Mdw_eBugqEbl');
+  });
+
+  it('says so when Home itself cannot be found', async () => {
+    state.rootCanvasId = 'c_missingHome1';
+    await openCanvas('c_missingHome1');
+    expect(state.view.error).toBe('not found');
+    expect(document.getElementById('toast').textContent).toBe('Board not found');
+  });
+});
+
+describe('reloadView', () => {
+  it('shows the server copy of the current board without moving the camera', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    state.cam = { x: -300, y: 40, scale: 2 };
+    VIEWS[HOME.canvas.id] = { ...HOME, items: [] };
+    await reloadView();
+    expect(state.view.items).toEqual([]);
+    expect(state.cam).toEqual({ x: -300, y: 40, scale: 2 });
+    VIEWS[HOME.canvas.id] = HOME;
+  });
+});
+
+describe('initNav', () => {
+  it('opens the board a Back or Forward lands on', async () => {
+    initNav();
+    history.replaceState(null, '', '#c_RSUfsf8PUv-N');
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await vi.waitFor(() => expect(state.view.canvas?.title).toBe('Recipes'));
+    expect(fetch).toHaveBeenCalledWith('/api/canvas/c_RSUfsf8PUv-N');
+  });
+});
