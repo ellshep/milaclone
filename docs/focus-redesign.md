@@ -5,6 +5,9 @@ backlog item V5 and decision N22 in `docs/next-phases.md`, and replaces N2, the
 Stale mode in M2.3 and the Filed mode in M3.3. Where this plan and
 `docs/next-phases.md` disagree, this plan is the newer decision.
 
+The work items are GitHub issues under #122: F2 to F8 are #123 to #133, each
+with its spec and acceptance criteria. F1 shipped and is recorded below.
+
 The ground rules from `docs/roadmap.md` apply: one PR per item with tests, the
 required checks green, core never imports from `addons/`. A box is ticked when
 its acceptance test lands.
@@ -15,15 +18,15 @@ In `docs/screenshots/focus-redesign/`. They are static, dark theme only, with
 sample data; light theme uses the same tokens the pages have today. Where a
 mockup and this text disagree, the text wins.
 
-| File                                         | Shows                                                | Item   |
-| -------------------------------------------- | ---------------------------------------------------- | ------ |
-| `three.png`, `three-phone.png`               | The three with the Done today and Queue edge links   | F4     |
-| `queue.png`                                  | Queue with the row menu open, Complete mid-hold      | F4     |
-| `queue-phone-menu.png`                       | Phone Queue with the row menu as a bottom sheet      | F4     |
-| `done-today.png`, `done-today-phone.png`     | Done today with one set-aside (stale) task           | F5, F6 |
-| `done-earlier.png`, `done-earlier-phone.png` | The history above Done today                         | F5     |
-| `canvas-filter.png`                          | The canvas with the Filter panel open on To-dos      | F7     |
-| `quicknotes-home.png`, `quicknotes-all.png`  | Quick notes: Focus link, quick filters, rank numbers | F8     |
+| File                                         | Shows                                                | Issue            |
+| -------------------------------------------- | ---------------------------------------------------- | ---------------- |
+| `three.png`, `three-phone.png`               | The three with the Done today and Queue edge links   | #125             |
+| `queue.png`                                  | Queue with the row menu open, Complete mid-hold      | #126, #127       |
+| `queue-phone-menu.png`                       | Phone Queue with the row menu as a bottom sheet      | #127             |
+| `done-today.png`, `done-today-phone.png`     | Done today with one set-aside (stale) task           | #128, #129       |
+| `done-earlier.png`, `done-earlier-phone.png` | The history above Done today                         | #128             |
+| `canvas-filter.png`                          | The canvas with the Filter panel open on To-dos      | #130             |
+| `quicknotes-home.png`, `quicknotes-all.png`  | Quick notes: Focus link, quick filters, rank numbers | #131, #132, #133 |
 
 ## Decisions
 
@@ -79,86 +82,6 @@ mockup and this text disagree, the text wins.
     and stale tasks. Import reads unchecked rows as open.
   - See the [migration tests](../test/taskstatus.test.js) and the [board save
     tests](../test/api.test.js), which cover concurrent text and status edits.
-
-## F2 · Four bands
-
-- [ ] **F2.1 `place`, `rank` and the order.** `focus.js` `orderTasks` ranks by
-      R8 and R9. The boot migration turns `focusOrder` into
-      `place: { band: "top", order }`, and `rankScore`/`rankReason`/`rankedAt`
-      into `rank`, and drops `rankNudge`.
-  - `withIds` drops `place` from a task given a fresh id (as it drops
-    `focusOrder` today).
-  - `PUT /api/focus/order` takes `{ top: [ids], bottom: [ids] }`; every other
-    task loses its `place`. `PUT /api/tasks/rank` takes
-    `[{ id, score, reason }]`.
-  - The ranking service stops sending nudges; `RANK_NUDGE` is removed from the
-    add-on, its README and `.env.example`.
-  - `focusorder.js` `placementAfterDrop` follows R10.
-  - Acceptance: an order test per band boundary (a placed task below a
-    due-today one, above a high-scored one; a bottom task below an unscored
-    one); a drag places one task; the ranker's write never changes `place`.
-
-## F3 · One moved group
-
-- [ ] **F3.1 `moved`.** `tasks-api.js` writes `moved: { from, at, by, reason }`;
-      the boot migration folds the four old fields in. `docs/task-api.md`
-      follows.
-  - Acceptance: the existing move tests pass against the new shape; the
-    migration test covers a moved task.
-
-## F4 · The stack, the Queue and the row menu
-
-- [ ] **F4.1 The stack.** `/focus` becomes the stack of R13: edge links
-      ("Done today · 8", "Queue · 4") on the three, "The three" on the Queue.
-      `#list` keeps working and scrolls to the Queue.
-- [ ] **F4.2 Queue rows.** Dense rows under "The three" and "Queue · N"
-      headings: rank number, title, list and board, a pin after the title when
-      placed, a star when starred, the due date in its own column. Movable rows
-      have a grip, up and down buttons (desktop) and the menu button; due-now
-      rows show a lock. "Reset order" sits in the header.
-- [ ] **F4.3 Row menu.** R18–R20, including "Back to Inbox" on a task the
-      ranking service filed in the last 7 days (R26).
-  - Acceptance (e2e): send a task to the three and the old third becomes
-    fourth; a short press on Complete does nothing and a full hold completes
-    it; Delete then Undo leaves the list as it was.
-
-## F5 · Done history
-
-- [ ] **F5.1 History route and sections.** A board route returns done and stale
-      tasks by `statusAt`, newest first, a page at a time. The page renders R14
-      above the three with the snap of R13.
-  - Acceptance: an API test for the day boundaries in `TASK_TZ`; e2e: finish a
-    task on the three and it appears under Done today.
-
-## F6 · The stale rule
-
-- [ ] **F6.1 Rule and rows.** The ranking service applies R15 each night and
-      sets `status: "stale"` with `statusReason` through the task API. The
-      history shows R16 and R17. Ships with or after F5, never before: a stale
-      task must be visible somewhere.
-  - Acceptance: the rule's unit tests (30 days, 14 days overdue, starred
-    exempt, put back resets the clock); e2e: Put back returns the task to the
-    top of the queue.
-
-## F7 · Canvas filter
-
-- [ ] **F7.1 Filter by type.** R22–R24 in the main app. The filter state lives
-      in `state.js`; `cards.js` applies it where it applies the label filter.
-      Board cards get their counts from one route, not one request per board.
-  - Acceptance (e2e): To-dos hides a note and keeps a board card with its
-    count; the filter is still on after opening another board; a reload clears
-    it.
-
-## F8 · Quick notes
-
-- [ ] **F8.1 Focus link.** A slim "Focus" row on the home screen that opens
-      `/focus`.
-- [ ] **F8.2 Quick filters.** Overdue, Due this week and Starred chips ahead of
-      the tag chips, in one row that scrolls sideways.
-- [ ] **F8.3 Rank numbers.** R25. Quick notes reads the rank from the focus
-      order; it never computes one.
-  - Acceptance (e2e): the number in a task's circle matches its position on
-    `/focus`; with the Starred chip on, numbers are unchanged.
 
 ## Not in this plan
 
