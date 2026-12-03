@@ -34,7 +34,7 @@
     },
     {
       "files": ["test/api.test.js"],
-      "rules": { "max-lines": ["error", { "max": 1095, "skipBlankLines": true, "skipComments": true }] }
+      "rules": { "max-lines": ["error", { "max": 1026, "skipBlankLines": true, "skipComments": true }] }
     },
     {
       "files": ["test/tasks.api.test.js"],
