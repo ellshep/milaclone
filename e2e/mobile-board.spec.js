@@ -195,3 +195,55 @@ test('Quick notes lifts the page touch lock while open, so its lists can scroll'
   expect(await touch('html')).toBe('none');
   expect(await touch('body')).toBe('none');
 });
+
+// #180: Labels in the phone footer row opens the Labels sheet for the selected card.
+test('the phone footer labels a selected note and a board card', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const post = body =>
+    page.evaluate(
+      b =>
+        fetch('/api/item', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(b),
+        }).then(r => r.json()),
+      body
+    );
+  const note = await post({ canvasId, type: 'note', x: 40, y: 40, data: { body: 'Call the plumber' } });
+  const board = await post({ canvasId, type: 'board', x: 40, y: 260, data: { title: 'Garden' } });
+  await page.goto('/#' + canvasId);
+
+  for (const [it, target, label] of [
+    [note, '', 'home'],
+    [board, ' .tile', 'outside'],
+  ]) {
+    const card = page.locator(`.item[data-id="${it.id}"]`);
+    await tap(page.locator(`.item[data-id="${it.id}"]${target}`));
+    await expect(page.locator('#mfBoard')).toBeVisible();
+    // A board card keeps Icon and Rename; any other card offers Color, Labels and More.
+    await expect(page.locator('#mfBoardIcon')).toBeVisible({ visible: it === board });
+    await expect(page.locator('#mfBoardRename')).toBeVisible({ visible: it === board });
+
+    await tap(page.locator('#mfBoardLabels'));
+    await expect(page.locator('#labelDialog')).toBeVisible();
+    await page.locator('#labelNew').fill(label);
+    await page.locator('#labelNew').press('Enter');
+    await tap(page.locator('#labelDialog').getByRole('button', { name: 'Done' }));
+    await expect(page.locator('#labelDialog')).toBeHidden();
+    await expect(card.locator('.label-chip')).toHaveText(label);
+    await tap(page.locator('#mfBoardDone'));
+    await expect(page.locator('#mfNav')).toBeVisible();
+  }
+
+  await expect
+    .poll(async () => {
+      const { items } = await (await page.request.get('/api/canvas/' + canvasId)).json();
+      return items.map(i => [i.id, i.data.labels]);
+    })
+    .toEqual(
+      expect.arrayContaining([
+        [note.id, ['home']],
+        [board.id, ['outside']],
+      ])
+    );
+});

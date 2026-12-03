@@ -4,17 +4,25 @@ import { state } from './state.js';
 import { colorVar, lucideEl, refreshIcons } from './util.js';
 import { deselect, renameSelected, deleteItem } from './editing.js';
 import { openPalette, closePalette } from './menus.js';
+import { openLabels } from './labels.js';
 import { disarm } from './tools.js';
 
-// When a board card is selected, the create rail / mobile nav swap out for
-// Color · Icon · Rename · Delete (Milanote-style). Non-board cards keep the
-// floating card-tools badge.
+// Selection chrome (Milanote-style). On the desktop a selected board card swaps
+// the create rail for Color · Icon · Rename · Delete; other cards keep the
+// floating card-tools badge. On a phone any single selected card (lines aside)
+// swaps the footer's tab bar for Color · Labels · More · Done, with Icon and
+// Rename added for a board card (#180).
 
 const el = id => document.getElementById(id);
 
-function selectedBoard() {
+function selectedCard() {
   if (!state.selectedId || state.selection.size > 1) return null;
   const it = state.view.items.find(i => i.id === state.selectedId);
+  return it && it.type !== 'line' ? it : null;
+}
+
+function selectedBoard() {
+  const it = selectedCard();
   return it && it.type === 'board' ? it : null;
 }
 
@@ -38,28 +46,29 @@ function paintChrome(it) {
 }
 
 export function updateSelectionChrome() {
+  const card = selectedCard();
   const board = selectedBoard();
-  const railCreate = el('railCreate');
-  const railBoard = el('railBoard');
   const mfNav = el('mfNav');
   const mfTray = el('mfTray');
   const mfBoard = el('mfBoard');
-  const mBoardSheet = el('mBoardSheet');
 
-  if (board) {
+  el('railCreate').hidden = !!board;
+  el('railBoard').hidden = !board;
+  if (card) {
     disarm();
-    if (railCreate) railCreate.hidden = true;
-    if (railBoard) railBoard.hidden = false;
-    if (mfNav) mfNav.hidden = true;
-    if (mfTray) mfTray.hidden = true;
-    if (mfBoard) mfBoard.hidden = false;
-    paintChrome(board);
+    mfNav.hidden = true;
+    mfTray.hidden = true;
+    mfBoard.hidden = false;
+    // A shortcut wears its board's colour, as on its card badge.
+    el('mfBoardColor').hidden = card.type === 'shortcut';
+    el('mfBoardIcon').hidden = !board;
+    el('mfBoardRename').hidden = !board;
+    if (board) paintChrome(board);
+    else el('mfBoardSwatch').style.background = colorVar(card.color || 'slate');
   } else {
-    if (railCreate) railCreate.hidden = false;
-    if (railBoard) railBoard.hidden = true;
-    if (mfBoard) mfBoard.hidden = true;
-    if (mfNav && (!mfTray || mfTray.hidden)) mfNav.hidden = false;
-    if (mBoardSheet) mBoardSheet.hidden = true;
+    mfBoard.hidden = true;
+    if (mfTray.hidden) mfNav.hidden = false;
+    el('mBoardSheet').hidden = true;
     closePalette();
   }
 }
@@ -84,10 +93,11 @@ export function initBoardChrome() {
   };
 
   el('mfBoardColor').onclick = e => {
-    const it = selectedBoard();
+    const it = selectedCard();
     if (!it) return;
     openPalette(it, e.currentTarget, 'color');
   };
+  el('mfBoardLabels').onclick = () => openLabels();
   el('mfBoardIcon').onclick = e => {
     const it = selectedBoard();
     if (!it) return;
@@ -104,7 +114,7 @@ export function initBoardChrome() {
     const act = e.target.closest('[data-act]');
     if (!act) return;
     if (act.dataset.act === 'delete') {
-      const it = selectedBoard();
+      const it = selectedCard();
       if (it) deleteItem(it.id);
     }
     sheet.hidden = true;

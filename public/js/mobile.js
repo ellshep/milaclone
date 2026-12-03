@@ -136,10 +136,11 @@ function pinChromeToVisualViewport() {
   const footer = el('mfooter');
   const header = el('mheader');
   const sheet = el('msheet');
+  const labels = el('labelDialog');
   if (!vv || !footer) return;
 
   const pin = chromeOffset(window.innerHeight, vv, KEYBOARD_GAP);
-  const nodes = [footer, header, sheet];
+  const nodes = [footer, header, sheet, labels];
 
   if (!pin) {
     for (const node of nodes) {
@@ -153,6 +154,7 @@ function pinChromeToVisualViewport() {
       node.style.transformOrigin = '';
     }
     footer.style.paddingBottom = '';
+    labels.style.maxHeight = '';
     return;
   }
 
@@ -176,8 +178,12 @@ function pinChromeToVisualViewport() {
     header.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyTop + 'px) scale(' + pin.inv + ')';
   }
 
-  if (sheet) {
-    sheet.style.transformOrigin = 'left bottom';
-    sheet.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyBottom + 'px) scale(' + pin.inv + ')';
+  // Only the phone layout makes the Labels dialog a bottom sheet; on a wider screen it stays centred.
+  const phone = window.matchMedia('(max-width: 768px)').matches;
+  for (const node of phone ? [sheet, labels] : [sheet]) {
+    node.style.transformOrigin = 'left bottom';
+    node.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyBottom + 'px) scale(' + pin.inv + ')';
   }
+  // The Labels sheet's field has the keyboard: keep the whole sheet in the room above it.
+  labels.style.maxHeight = phone && pin.keyboard ? vv.height - KEYBOARD_GAP - 16 + 'px' : '';
 }
