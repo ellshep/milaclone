@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -34,22 +34,19 @@ test('the boot build service exits while the board server is running', { timeout
   assert.ok(listening, 'the board server finished booting');
 
   const deadline = performance.now() + 2_000;
-  let child;
-  // stop() requests worker termination; the OS may still show its child briefly.
+  let children;
   do {
-    const probe = spawnSync('pgrep', ['-P', String(server.pid), '-f', '--', '--service=.* --ping'], {
-      encoding: 'utf8',
-    });
-    if (probe.error) throw probe.error;
-    if (probe.status === 1) {
-      child = '';
-      break;
-    }
-    assert.equal(probe.status, 0, probe.stderr);
-    child = probe.stdout.trim();
+    const processes = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' });
+    children = processes
+      .trim()
+      .split('\n')
+      .map(line => line.trim().split(/\s+/))
+      .filter(([, parent]) => Number(parent) === server.pid)
+      .map(([pid]) => pid);
+    if (children.length === 0) break;
     await delay(25);
   } while (performance.now() < deadline);
 
-  assert.equal(child, '', 'esbuild is still a child of the running board server');
+  assert.deepEqual(children, [], 'the running board server still has child processes');
   assert.equal(server.exitCode ?? server.signalCode, null, 'the board server stayed up');
 });
