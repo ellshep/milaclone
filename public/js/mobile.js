@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { toast } from './util.js';
-import { applyCam, zoomBy } from './viewport.js';
+import { applyCam, zoomBy, chromeOffset, revealEditing } from './viewport.js';
 import { arm, disarm } from './tools.js';
 import { openCanvas } from './main.js';
 import { openQuickNotes } from './quicknotes.js';
@@ -112,15 +112,25 @@ export function initMobile() {
   }
   pinChromeToVisualViewport();
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', pinChromeToVisualViewport);
+    // The keyboard arrives after focus: re-pin, then pan the card being edited
+    // into the room left (in that order, since the pan measures the footer).
+    window.visualViewport.addEventListener('resize', () => {
+      pinChromeToVisualViewport();
+      revealEditing();
+    });
     window.visualViewport.addEventListener('scroll', pinChromeToVisualViewport);
   }
   window.addEventListener('resize', pinChromeToVisualViewport);
 }
 
-// Keep header/footer glued to the *visible* screen if the browser zooms or
-// shifts the visual viewport. Canvas zoom only transforms #world and never
-// reaches these nodes.
+// Screen px kept clear between the footer and the keyboard: iOS's floating
+// up/down/check bar reaches about 58 px above the keyboard on an iPhone and the page
+// can't measure it.
+const KEYBOARD_GAP = 64;
+
+// Keep header/footer glued to the *visible* screen when the keyboard shrinks it
+// or the browser zooms or shifts the visual viewport. Canvas zoom only
+// transforms #world and never reaches these nodes.
 function pinChromeToVisualViewport() {
   const vv = window.visualViewport;
   const footer = el('mfooter');
@@ -128,11 +138,10 @@ function pinChromeToVisualViewport() {
   const sheet = el('msheet');
   if (!vv || !footer) return;
 
-  const scale = vv.scale || 1;
-  const idle = scale === 1 && vv.offsetTop === 0 && vv.offsetLeft === 0;
+  const pin = chromeOffset(window.innerHeight, vv, KEYBOARD_GAP);
   const nodes = [footer, header, sheet];
 
-  if (idle) {
+  if (!pin) {
     for (const node of nodes) {
       if (!node) continue;
       node.style.left = '';
@@ -143,23 +152,19 @@ function pinChromeToVisualViewport() {
       node.style.transform = '';
       node.style.transformOrigin = '';
     }
+    footer.style.paddingBottom = '';
     return;
   }
 
-  // Counter browser pinch-zoom: keep chrome screen-sized and glued to the
-  // visible viewport edges (canvas zoom only transforms #world).
-  const inv = 1 / scale;
-  const tx = vv.offsetLeft;
-  const tyTop = vv.offsetTop;
-  const tyBottom = vv.offsetTop + vv.height - window.innerHeight;
-
+  // The home-indicator inset is behind the keyboard while it is up.
+  footer.style.paddingBottom = pin.keyboard ? '0' : '';
   footer.style.left = '0';
   footer.style.right = 'auto';
   footer.style.width = window.innerWidth + 'px';
   footer.style.bottom = '0';
   footer.style.top = 'auto';
   footer.style.transformOrigin = 'left bottom';
-  footer.style.transform = 'translate(' + tx + 'px, ' + tyBottom + 'px) scale(' + inv + ')';
+  footer.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyBottom + 'px) scale(' + pin.inv + ')';
 
   if (header) {
     header.style.left = '0';
@@ -168,11 +173,11 @@ function pinChromeToVisualViewport() {
     header.style.top = '0';
     header.style.bottom = 'auto';
     header.style.transformOrigin = 'left top';
-    header.style.transform = 'translate(' + tx + 'px, ' + tyTop + 'px) scale(' + inv + ')';
+    header.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyTop + 'px) scale(' + pin.inv + ')';
   }
 
   if (sheet) {
     sheet.style.transformOrigin = 'left bottom';
-    sheet.style.transform = 'translate(' + tx + 'px, ' + tyBottom + 'px) scale(' + inv + ')';
+    sheet.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyBottom + 'px) scale(' + pin.inv + ')';
   }
 }

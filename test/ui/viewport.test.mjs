@@ -7,11 +7,14 @@ import {
   zoomBy,
   zoomToFit,
   initViewport,
+  revealOffset,
+  revealEditing,
+  chromeOffset,
 } from '../../public/js/viewport.js';
 import { state, dom, elMap } from '../../public/js/state.js';
 
 // jsdom has no layout: give the stage a fixed 800×600 box at (10, 20).
-dom.stage.getBoundingClientRect = () => ({ left: 10, top: 20, width: 800, height: 600 });
+dom.stage.getBoundingClientRect = () => ({ left: 10, top: 20, right: 810, bottom: 620, width: 800, height: 600 });
 
 const pointer = (type, id, x, y, target = dom.stage) => {
   const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true });
@@ -120,5 +123,90 @@ describe('viewport', () => {
     Object.defineProperties(e, { pointerId: { value: 7 }, pointerType: { value: 'mouse' } });
     dom.stage.dispatchEvent(e);
     expect(state.pinching).toBeFalsy();
+  });
+
+  // #178: a card the iOS keyboard would cover is panned into the room left above it.
+  describe('revealOffset', () => {
+    const area = { left: 0, top: 100, right: 390, bottom: 400 }; // below the header, above the footer
+    it('moves a card below the area up just enough to show it', () => {
+      expect(revealOffset({ left: 40, top: 500, right: 200, bottom: 620 }, area)).toEqual({ dx: 0, dy: -220 });
+    });
+    it('leaves a card already inside the area where it is', () => {
+      expect(revealOffset({ left: 40, top: 150, right: 200, bottom: 270 }, area)).toEqual({ dx: 0, dy: 0 });
+    });
+    it('aligns the top of a card taller than the area', () => {
+      expect(revealOffset({ left: 40, top: 250, right: 200, bottom: 650 }, area)).toEqual({ dx: 0, dy: -150 });
+    });
+    it('moves a card above or off the side of the area down and in', () => {
+      expect(revealOffset({ left: -60, top: 20, right: 100, bottom: 140 }, area)).toEqual({ dx: 60, dy: 80 });
+      expect(revealOffset({ left: 300, top: 150, right: 460, bottom: 270 }, area)).toEqual({ dx: -70, dy: 0 });
+    });
+  });
+
+  it('revealEditing pans the camera so the card being edited sits inside the stage', () => {
+    const card = document.createElement('div');
+    card.getBoundingClientRect = () => ({ left: 100, top: 700, right: 260, bottom: 820, width: 160, height: 120 });
+    elMap.set('e', card);
+    state.editingId = 'e';
+    state.cam = { x: 5, y: 6, scale: 1.5 };
+    revealEditing(); // stage is 800×600 at (10, 20): bottom edge 620
+    expect(state.cam).toEqual({ x: 5, y: 6 - 200, scale: 1.5 });
+    card.getBoundingClientRect = () => ({ left: 100, top: 300, right: 260, bottom: 420, width: 160, height: 120 });
+    revealEditing();
+    expect(state.cam.y).toBe(-194);
+    state.editingId = null;
+    elMap.clear();
+  });
+
+  it('revealEditing keeps the card between the phone header and the footer lifted over the keyboard', () => {
+    const card = document.createElement('div');
+    card.getBoundingClientRect = () => ({ left: 100, top: 420, right: 260, bottom: 540, width: 160, height: 120 });
+    elMap.set('e', card);
+    state.editingId = 'e';
+    const box = (id, top, bottom) =>
+      (document.getElementById(id).getBoundingClientRect = () => ({ top, bottom, height: bottom - top }));
+    box('mheader', 0, 110);
+    box('mfooter', 358, 444); // an 86 px tray, 64 px over a keyboard whose top is at 508
+    window.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 390, height: 508 };
+    state.cam = { x: 0, y: 0, scale: 1 };
+    revealEditing();
+    expect(state.cam.y).toBe(358 - 540);
+    delete window.visualViewport;
+    delete document.getElementById('mheader').getBoundingClientRect;
+    delete document.getElementById('mfooter').getBoundingClientRect;
+    state.editingId = null;
+    elMap.clear();
+  });
+
+  // #179: the phone footer sits wholly above the keyboard and iOS's accessory bar.
+  describe('chromeOffset', () => {
+    const gap = 64;
+    it('leaves the chrome alone with no keyboard and no zoom', () => {
+      expect(chromeOffset(844, { scale: 1, height: 844, offsetTop: 0, offsetLeft: 0 }, gap)).toBeNull();
+    });
+    it('lifts the footer above the keyboard by the gap when only the height shrank', () => {
+      expect(chromeOffset(844, { scale: 1, height: 508, offsetTop: 0, offsetLeft: 0 }, gap)).toEqual({
+        inv: 1,
+        tx: 0,
+        tyTop: 0,
+        tyBottom: -(844 - 508) - 64,
+        keyboard: true,
+      });
+    });
+    it('follows a scrolled visual viewport with the keyboard up', () => {
+      const pin = chromeOffset(844, { scale: 1, height: 508, offsetTop: 120, offsetLeft: 0 }, gap);
+      expect(pin.tyTop).toBe(120);
+      expect(pin.tyBottom).toBe(120 + 508 - 844 - 64);
+    });
+    it('keeps the pinch-zoom placement: glued to the visible edges, no gap', () => {
+      // 2× pinch: the visible part is half the layout, shifted 100 right and 200 down.
+      expect(chromeOffset(844, { scale: 2, height: 422, offsetTop: 200, offsetLeft: 100 }, gap)).toEqual({
+        inv: 0.5,
+        tx: 100,
+        tyTop: 200,
+        tyBottom: 200 + 422 - 844,
+        keyboard: false,
+      });
+    });
   });
 });
