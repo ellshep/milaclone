@@ -113,9 +113,14 @@ test('json reader + engine: nesting', async () => {
   const items = await canvas(trip.data.childCanvasId);
   const col = bySource(items, 'c-pack');
   const inCol = items.filter(i => i.parentItemId === col.id).sort((a, b) => a.y - b.y);
+  // Issue #159: the first card in a column sits at 0, which the create route
+  // must keep rather than replace with its 60 default, or it sorts last.
   assert.deepEqual(
-    inCol.map(i => i.data.sourceId),
-    ['t-bag', 'i-map']
+    inCol.map(i => [i.data.sourceId, i.x, i.y]),
+    [
+      ['t-bag', 0, 0],
+      ['i-map', 0, 20],
+    ]
   );
   assert.equal(bySource(items, 'n-plan').parentItemId, null);
 
