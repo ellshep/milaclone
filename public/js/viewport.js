@@ -116,10 +116,11 @@ const KEYBOARD_MIN = 100;
 
 // Where the phone header and footer go to stay on the visible screen: null
 // while the visual viewport fills the layout (leave the CSS alone), otherwise
-// the shifts and the 1/scale that undoes a page pinch-zoom. With the keyboard
-// up the footer also stays `gap` screen px above it, because iOS's floating
-// accessory bar sits there and the page can't measure it.
-export function chromeOffset(layoutHeight, vv, gap) {
+// the shifts and the 1/scale that undoes a page pinch-zoom. The footer's bottom
+// goes to the visual viewport's bottom and no higher: on iOS that edge is
+// already the top of the floating up/down/check bar, which counts as part of
+// the keyboard (#179's fixed extra gap counted the bar twice).
+export function chromeOffset(layoutHeight, vv) {
   const scale = vv.scale || 1;
   const keyboard = layoutHeight - vv.height * scale > KEYBOARD_MIN;
   if (scale === 1 && !vv.offsetTop && !vv.offsetLeft && !keyboard) return null;
@@ -127,7 +128,7 @@ export function chromeOffset(layoutHeight, vv, gap) {
     inv: 1 / scale,
     tx: vv.offsetLeft,
     tyTop: vv.offsetTop,
-    tyBottom: vv.offsetTop + vv.height - layoutHeight - (keyboard ? gap / scale : 0),
+    tyBottom: vv.offsetTop + vv.height - layoutHeight,
     keyboard,
   };
 }

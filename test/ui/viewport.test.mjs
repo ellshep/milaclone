@@ -166,11 +166,11 @@ describe('viewport', () => {
     const box = (id, top, bottom) =>
       (document.getElementById(id).getBoundingClientRect = () => ({ top, bottom, height: bottom - top }));
     box('mheader', 0, 110);
-    box('mfooter', 358, 444); // an 86 px tray, 64 px over a keyboard whose top is at 508
+    box('mfooter', 422, 508); // an 86 px tray resting on the keyboard's bar, whose top is at 508
     window.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 390, height: 508 };
     state.cam = { x: 0, y: 0, scale: 1 };
     revealEditing();
-    expect(state.cam.y).toBe(358 - 540);
+    expect(state.cam.y).toBe(422 - 540);
     delete window.visualViewport;
     delete document.getElementById('mheader').getBoundingClientRect;
     delete document.getElementById('mfooter').getBoundingClientRect;
@@ -179,32 +179,36 @@ describe('viewport', () => {
   });
 
   // #179: the phone footer sits wholly above the keyboard and iOS's accessory bar.
+  // On iOS the visual viewport already ends at the top of that up/down/check bar
+  // (the bar is part of the keyboard), so the footer goes exactly there: an extra
+  // lift on top left it floating about 75 px above the bar on an iPhone.
   describe('chromeOffset', () => {
-    const gap = 64;
     it('leaves the chrome alone with no keyboard and no zoom', () => {
-      expect(chromeOffset(844, { scale: 1, height: 844, offsetTop: 0, offsetLeft: 0 }, gap)).toBeNull();
+      expect(chromeOffset(844, { scale: 1, height: 844, offsetTop: 0, offsetLeft: 0 })).toBeNull();
     });
-    it('lifts the footer above the keyboard by the gap when only the height shrank', () => {
-      expect(chromeOffset(844, { scale: 1, height: 508, offsetTop: 0, offsetLeft: 0 }, gap)).toEqual({
+    it('puts the footer bottom on the top of the keyboard bar when only the height shrank', () => {
+      // 844 px layout, visual viewport down to 508: the footer's bottom moves from 844 to 508.
+      expect(chromeOffset(844, { scale: 1, height: 508, offsetTop: 0, offsetLeft: 0 })).toEqual({
         inv: 1,
         tx: 0,
         tyTop: 0,
-        tyBottom: -(844 - 508) - 64,
+        tyBottom: -336,
         keyboard: true,
       });
     });
     it('follows a scrolled visual viewport with the keyboard up', () => {
-      const pin = chromeOffset(844, { scale: 1, height: 508, offsetTop: 120, offsetLeft: 0 }, gap);
+      // Visible 120..628 of the layout: the footer's bottom lands at 628, 216 above 844.
+      const pin = chromeOffset(844, { scale: 1, height: 508, offsetTop: 120, offsetLeft: 0 });
       expect(pin.tyTop).toBe(120);
-      expect(pin.tyBottom).toBe(120 + 508 - 844 - 64);
+      expect(pin.tyBottom).toBe(-216);
     });
-    it('keeps the pinch-zoom placement: glued to the visible edges, no gap', () => {
+    it('keeps the pinch-zoom placement: glued to the visible edges', () => {
       // 2× pinch: the visible part is half the layout, shifted 100 right and 200 down.
-      expect(chromeOffset(844, { scale: 2, height: 422, offsetTop: 200, offsetLeft: 100 }, gap)).toEqual({
+      expect(chromeOffset(844, { scale: 2, height: 422, offsetTop: 200, offsetLeft: 100 })).toEqual({
         inv: 0.5,
         tx: 100,
         tyTop: 200,
-        tyBottom: 200 + 422 - 844,
+        tyBottom: -222,
         keyboard: false,
       });
     });
