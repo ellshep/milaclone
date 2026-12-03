@@ -123,11 +123,6 @@ export function initMobile() {
   window.addEventListener('resize', pinChromeToVisualViewport);
 }
 
-// Screen px kept clear between the footer and the keyboard: iOS's floating
-// up/down/check bar reaches about 58 px above the keyboard on an iPhone and the page
-// can't measure it.
-const KEYBOARD_GAP = 64;
-
 // Keep header/footer glued to the *visible* screen when the keyboard shrinks it
 // or the browser zooms or shifts the visual viewport. Canvas zoom only
 // transforms #world and never reaches these nodes.
@@ -139,7 +134,7 @@ function pinChromeToVisualViewport() {
   const labels = el('labelDialog');
   if (!vv || !footer) return;
 
-  const pin = chromeOffset(window.innerHeight, vv, KEYBOARD_GAP);
+  const pin = chromeOffset(window.innerHeight, vv);
   const nodes = [footer, header, sheet, labels];
 
   if (!pin) {
@@ -185,5 +180,5 @@ function pinChromeToVisualViewport() {
     node.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyBottom + 'px) scale(' + pin.inv + ')';
   }
   // The Labels sheet's field has the keyboard: keep the whole sheet in the room above it.
-  labels.style.maxHeight = phone && pin.keyboard ? vv.height - KEYBOARD_GAP - 16 + 'px' : '';
+  labels.style.maxHeight = phone && pin.keyboard ? vv.height - 16 + 'px' : '';
 }
