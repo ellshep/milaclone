@@ -11,7 +11,7 @@ review:
     - path: 'db.js'
       instructions: |
         Ordinary item and canvas reads filter `trashedBy IS NULL`. Deleting an item tags it and its subtree. Trash queries can read tagged rows, restore clears the tags, and emptying Trash permanently deletes tagged rows and unlinks uploads only when no surviving item references them. Keep routes calling the prepared statements directly. `items.data` is a JSON string in SQLite and an object at the API boundary.
-    - path: 'routes.js'
+    - path: '*routes.js'
       instructions: |
         A `board` item owns a child canvas. Its title, color and icon live on the child canvas row and come back as `_childTitle`/`_childColor`/`_childIcon`. Ordinary item and canvas reads filter `trashedBy IS NULL`. Item deletion moves the subtree to Trash. Trash routes list and restore trashed items, and `DELETE /api/trash` permanently purges them. Restore returns 409 when the item's board is still trashed. Board UI routes are unauthenticated on purpose (the tailnet is trusted). Only the task API uses the bearer token.
     - path: 'tasklist.js'

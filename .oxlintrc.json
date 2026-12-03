@@ -33,10 +33,6 @@
       "rules": { "max-lines": ["error", { "max": 780, "skipBlankLines": true, "skipComments": true }] }
     },
     {
-      "files": ["routes.js"],
-      "rules": { "max-lines": ["error", { "max": 510, "skipBlankLines": true, "skipComments": true }] }
-    },
-    {
       "files": ["test/api.test.js"],
       "rules": { "max-lines": ["error", { "max": 1095, "skipBlankLines": true, "skipComments": true }] }
     },

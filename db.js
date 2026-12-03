@@ -382,7 +382,7 @@ migrateTaskStatus();
 // id, or an id another task also has, in the same list or another card. The
 // merge, PATCH /api/tasks/:id and /focus can't address those. Give them fresh
 // ids at boot: the oldest card keeps an id it shares. Writes and copies keep ids
-// unique from then on (routes.js, copyItemDeep).
+// unique from then on (canvas-routes.js, copyItemDeep).
 function migrateTaskIds() {
   const update = db.prepare('UPDATE items SET data = ? WHERE id = ?');
   const seen = new Set();

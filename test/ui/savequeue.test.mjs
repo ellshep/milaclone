@@ -291,7 +291,7 @@ describe('save queue', () => {
     expect(sent[1].body.baseTasks).toEqual([{ id: 't1', text: 'Milk' }]); // so Eggs isn't read as deleted
   });
 
-  // Save 1 lands on a server that merges like routes.js (tasklist.merge), but its
+  // Save 1 lands on a server that merges like canvas-routes.js (tasklist.merge), but its
   // reply is held; meanwhile `elsewhere` changes the stored list and the user
   // queues save 2 (a list, or a function that edits save 1's list in place, as
   // cards.js does), so the surface keeps its copy. Returns the stored list after save 2.
