@@ -8,7 +8,7 @@ const { test, expect } = require('@playwright/test');
 const { freshCanvas } = require('./helpers');
 
 let seq = 0;
-const uniq = p => `${p}-${Date.now()}-${seq++}`;
+const uniq = p => `${p}-${process.pid}-${Date.now()}-${seq++}`; // workers share one server
 
 async function createTodo(page, canvasId, title, tasks) {
   return page.evaluate(
@@ -241,6 +241,65 @@ test.describe('Quick notes', () => {
     const saves = await page.evaluate(() => window.__saves);
     expect(saves[0].size).toBeGreaterThan(64 * 1024);
     expect(saves[0].keepalive).toBe(false);
+  });
+
+  // Issue #165: deleting a list sent the DELETE without waiting for the list's
+  // save, so Undo brought the list back without its last edit.
+  test('deleting a list waits for its edit to land, and Undo brings it back with the edit', async ({ page }) => {
+    await page.goto('/');
+    const title = uniq('Gone');
+    const id = await createTodo(page, null, title, [{ id: 'a', text: 'Floss', status: 'open' }]);
+    await openList(page, title);
+    let release;
+    const held = new Promise(r => (release = r));
+    let holding = false;
+    await page.route('**/api/item/' + id, async route => {
+      if (route.request().method() === 'PATCH' && !holding) {
+        holding = true;
+        await held; // the save is still on its way when Delete is tapped
+      }
+      return route.continue();
+    });
+    await page.evaluate(() => {
+      window.__deletes = 0;
+      const real = window.fetch;
+      window.fetch = (url, init = {}) => {
+        if (init.method === 'DELETE') window.__deletes++;
+        return real(url, init);
+      };
+    });
+
+    await taskRow(page, 'Floss').locator('.qn-box').click();
+    await expect.poll(() => holding).toBe(true);
+    await page.click('#qnListMenu');
+    await page.locator('.qn-sheet-row', { hasText: 'Delete list' }).click();
+    expect(await page.evaluate(() => window.__deletes)).toBe(0);
+    release();
+
+    await expect(page.locator('#toast')).toContainText('List deleted');
+    expect(await page.evaluate(() => window.__deletes)).toBe(1);
+    await page.locator('#toast .toast-action', { hasText: 'Undo' }).click();
+    await expect(page.locator('.qn-row-btn', { hasText: title })).toBeVisible();
+    expect((await serverTasks(page, id))[0].status).toBe('done');
+  });
+
+  test('a list whose edit cannot be saved is not deleted', async ({ page }) => {
+    await page.goto('/');
+    const title = uniq('Kept');
+    const id = await createTodo(page, null, title, [{ id: 'a', text: 'Floss', status: 'open' }]);
+    await openList(page, title);
+    await dropAllSaves(page, id);
+    const deletes = [];
+    page.on('request', r => r.method() === 'DELETE' && deletes.push(r.url()));
+
+    await taskRow(page, 'Floss').locator('.qn-box').click();
+    await page.click('#qnListMenu');
+    await page.locator('.qn-sheet-row', { hasText: 'Delete list' }).click();
+
+    await expect(page.locator('#toast')).toContainText('Could not delete the list');
+    await expect(page.locator('#qnListTitle')).toHaveText(title);
+    expect(deletes).toEqual([]);
+    expect(await serverTasks(page, id)).toHaveLength(1);
   });
 });
 

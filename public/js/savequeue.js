@@ -153,6 +153,11 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
       const ids = id === undefined ? [...new Set([...pending.keys(), ...running.keys()])] : [id];
       return Promise.all(ids.map(i => flushOne(i, keepalive)));
     },
+    // Send an item's queued edits and wait for its saves: true once all landed.
+    async landed(id) {
+      await this.flush(id);
+      return !isPending(id);
+    },
     // Take an item's queued fields out of the queue, e.g. to send them in a
     // request of the caller's own.
     take(id) {

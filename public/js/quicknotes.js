@@ -984,17 +984,19 @@ async function createList() {
   openList(created.id, { rename: true });
 }
 
+// Every save to the list lands before the delete, so Undo brings the list back
+// with its last edits; until then the list stays, and stays if one doesn't land.
 async function deleteList(list) {
-  qn.lists = qn.lists.filter(l => l.id !== list.id);
-  qn.dirty = true;
-  goHome();
-  saves.flush(list.id);
   try {
+    if (!(await saves.landed(list.id))) throw new Error('save not landed');
     await api.remove(list.id);
   } catch {
     toast('Could not delete the list');
     return;
   }
+  qn.lists = qn.lists.filter(l => l.id !== list.id);
+  qn.dirty = true;
+  goHome();
   toast('List deleted', {
     label: 'Undo',
     fn: async () => {
