@@ -24,7 +24,7 @@ import { enterEdit, exitEdit, saveData, deleteItem, trackTasks } from './editing
 import { openPalette, openCtx } from './menus.js';
 import { updateSelectionChrome } from './boardchrome.js';
 import { onItemPointerDown, startResize } from './drag.js';
-import { openCanvas } from './main.js';
+import { openCanvas } from './nav.js';
 import { api } from './api.js';
 import { openLightbox } from './lightbox.js';
 import { updateMobileChrome } from './mobile.js';

@@ -9,7 +9,7 @@ Loaded when you work under `public/`. Rules and invariants only; feature detail 
 ## State and navigation
 
 - `state.js` is the shared mutable app state. ES module bindings can't be reassigned by importers, so anything that changes at runtime (`view`, `cam`, `selectedId`, `drag`, …) is a field on the exported `state` object; collections mutated in place (`elMap`) are exported directly.
-- `main.js` boots the app, wires the global keyboard/pointer handlers and owns `openCanvas(id)`, the single navigation primitive (fetch, reset selection, update `location.hash`, reset the label filter).
+- `main.js` boots the app and wires the global keyboard/pointer handlers. `nav.js` owns `openCanvas(id)`, the single navigation primitive (fetch, reset selection, update `location.hash`, reset the label filter), and `reloadView()`; import them from there, never from `main.js`, so a module stays unit-testable.
 - **Selection** is a set: `state.selection` holds every selected id and `state.selectedId` is the primary one. Go through `select` / `selectIds` / `toggleSelect` in `editing.js`; never assign either field directly. `selectedItems()` drops cards whose column is also selected. Copy/cut/duplicate/delete/colour act on the whole selection.
 - Left-drag on empty canvas draws the selection box (`tools.js`); space-drag, middle-drag and touch pan (decision D2).
 - When the board is framed by a same-origin page, `embed.js` posts the selected ids to it on every change (`selectIds` and the delete path call `postSelection`); standalone it posts nothing.

@@ -6,7 +6,7 @@ import { isLocked, toast, clipMarker } from './util.js';
 import { refreshItem } from './cards.js';
 import { selectIds, selectedItems, flushAllSaves } from './editing.js';
 import { closeCtx } from './menus.js';
-import { reloadView } from './main.js';
+import { reloadView } from './nav.js';
 
 // Copy / cut / paste / duplicate and position locking for the selected card.
 // The clipboard holds the selected cards' ids; the server does the deep copy (a

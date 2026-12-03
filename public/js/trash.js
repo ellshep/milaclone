@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { api } from './api.js';
 import { lucideEl, refreshIcons, toast } from './util.js';
 import { forgetUndo } from './editing.js';
-import { reloadView } from './main.js';
+import { reloadView } from './nav.js';
 
 // The Trash sheet: one row per delete, restorable unless the board it lived on
 // is itself in the trash. Emptying it is permanent and also removes upload files.

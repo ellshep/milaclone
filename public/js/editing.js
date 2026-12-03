@@ -7,7 +7,7 @@ import { toast, hexColor } from './util.js';
 import { render, renderCrumbs, refreshItem } from './cards.js';
 import { closePalette, closeCtx } from './menus.js';
 import { updateSelectionChrome } from './boardchrome.js';
-import { reloadView } from './main.js';
+import { reloadView } from './nav.js';
 import { startRich, stopRich } from './rich.js';
 import { applyFilter } from './labels.js';
 import { postSelection } from './embed.js';

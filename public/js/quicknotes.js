@@ -6,7 +6,7 @@ import { adoptTaskMetadata, createSaveQueue } from './savequeue.js';
 import { autoGrow, colorVar, lucideEl, refreshIcons, toast, rid, daysUntil, dueInfo } from './util.js';
 import { screenToWorld } from './viewport.js';
 import { createAt, defaultsFor } from './create.js';
-import { openCanvas } from './main.js';
+import { openCanvas } from './nav.js';
 
 /* =========================================================================
    Quick notes — the mobile task workspace layered over the canvas.

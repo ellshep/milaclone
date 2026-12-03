@@ -4,7 +4,7 @@ import { state } from './state.js';
 import { toast } from './util.js';
 import { applyCam, zoomBy, chromeOffset, revealEditing } from './viewport.js';
 import { arm, disarm } from './tools.js';
-import { openCanvas } from './main.js';
+import { openCanvas } from './nav.js';
 import { openQuickNotes } from './quicknotes.js';
 import { openTrash } from './trash.js';
 import { openSearch } from './search.js';
