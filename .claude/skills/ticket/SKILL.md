@@ -117,13 +117,15 @@ the owner approves.
 - An existing issue is edited in place (`gh issue edit <n> --body-file …`).
   Keep its labels and add the missing ones.
 - Set sub-issue and blocked-by links as `issue-tracker.md` describes.
-- Put each issue in the Project and set its Status (`gh project item-add`,
-  which returns the existing item when the issue is already there, then
-  `gh project item-edit`; ids come from
-  `gh project view 2 --owner ellshep --format json` and
-  `gh project field-list 2 --owner ellshep --format json`). Order it with the
-  `updateProjectV2ItemPosition` GraphQL mutation (`itemId`, `afterId`; leave
-  `afterId` out for the top).
+- Set each issue's Project Status by its URL:
+  `gh project item-edit 2 --owner ellshep --url <issue url> --field Status --value Next`.
+  New issues are added to the Project automatically; if the edit says the
+  item isn't there yet, run `gh project item-add 2 --owner ellshep --url <issue url>`
+  and ignore "Content already exists", then edit again.
+- Order it with the `updateProjectV2ItemPosition` GraphQL mutation
+  (`projectId` from `gh project view 2 --owner ellshep --format json`,
+  `itemId` and `afterId` from `gh project item-list`; leave `afterId` out
+  for the top).
 
 ## 7. Ship the doc changes
 
