@@ -56,9 +56,8 @@ failed write toasts "Could not save — check your connection" (`api.js`
   - `server.js` serves `/sw.js` with `Cache-Control: no-cache`, so updates
     land on the next launch.
   - Acceptance:
-    - Playwright: the service worker registers. Then
-      `context.setOffline(true)` plus a reload still renders the last-opened
-      board.
+    - The [Playwright test](../e2e/pwa.spec.js) verifies that the last-opened
+      board still renders after an offline reload.
     - API test: the `/sw.js` header is set.
 - [x] **U2.3 Standalone polish.**
   - `overscroll-behavior: none` on the page, so there's no pull-to-refresh or
