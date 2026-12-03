@@ -54,7 +54,8 @@ test.describe('offline', () => {
         page.evaluate(async id => !!(await caches.match('/api/canvas/' + id)) && !!(await caches.match('/')), id)
       )
       .toBe(true);
-    expect(await page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toMatch(/\/sw\.js$/);
+    // A warm cache does not mean the worker has claimed this page yet.
+    await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toMatch(/\/sw\.js$/);
 
     await context.setOffline(true);
     await page.reload();
