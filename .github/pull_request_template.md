@@ -12,7 +12,7 @@
 
 ## Issues and roadmap items
 
-<!-- One row per issue (`Closes #n`) or docs/roadmap.md ID this PR closes. Delete this section if none. -->
+<!-- One row per issue (`Closes #n`) or roadmap ID this PR closes. Delete this section if none. -->
 
 | ID  | Acceptance check | Test(s) |
 | --- | ---------------- | ------- |

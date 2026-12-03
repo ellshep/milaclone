@@ -8,7 +8,7 @@ Stale mode in M2.3 and the Filed mode in M3.3. Where this plan and
 The work items are GitHub issues under #122: F2 to F8 are #123 to #133, each
 with its spec and acceptance criteria. F1 shipped and is recorded below.
 
-The ground rules from `docs/roadmap.md` apply: one PR per item with tests, the
+The ground rules from the retired roadmap (git history) apply: one PR per item with tests, the
 required checks green, core never imports from `addons/`. A box is ticked when
 its acceptance test lands.
 
