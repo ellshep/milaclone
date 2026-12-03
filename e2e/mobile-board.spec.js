@@ -121,6 +121,38 @@ test('board selection footer offers color icon rename and delete', async ({ page
   await expect(page.locator('.item.type-board')).toHaveCount(0);
 });
 
+// #178: renaming a board card the footer covers pans the board until the whole card shows.
+test('renaming a board card half behind the footer pans it into view', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  // A fresh board's camera puts world (0, 0) at screen (80, 60): leave 40 px of the card above the footer.
+  const footerTop = await page.locator('#mfooter').evaluate(el => el.getBoundingClientRect().top);
+  const board = await page.evaluate(
+    async ({ canvasId, y }) =>
+      (
+        await fetch('/api/item', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ canvasId, type: 'board', x: 40, y, data: { title: 'Low' } }),
+        })
+      ).json(),
+    { canvasId, y: footerTop - 60 - 40 }
+  );
+  await page.goto('/#' + canvasId);
+  const card = page.locator(`.item.type-board[data-id="${board.id}"]`);
+  await expect(card).toBeVisible();
+  const before = await card.boundingBox();
+  expect(before.y + before.height).toBeGreaterThan(footerTop); // starts half hidden
+  await page.touchscreen.tap(before.x + before.width / 2, footerTop - 20);
+  await expect(page.locator('#mfBoard')).toBeVisible();
+
+  await tap(page.locator('#mfBoardRename'));
+  await expect(card.locator('.btitle')).toBeFocused();
+  const after = await card.boundingBox();
+  const bar = await page.locator('#mfooter').boundingBox();
+  expect(after.y).toBeGreaterThanOrEqual(0);
+  expect(after.y + after.height).toBeLessThanOrEqual(bar.y + 0.5);
+});
+
 test('U2.3 no rubber-band or pull-to-refresh, and no iOS callout on cards (fields keep it)', async ({ page }) => {
   const canvasId = await freshCanvas(page);
   await page.evaluate(

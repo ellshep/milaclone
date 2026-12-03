@@ -67,6 +67,71 @@ export function zoomToFit() {
   applyCam();
 }
 
+// The smallest shift that brings [lo, hi] inside [min, max]; a span longer than
+// the room lines up its start instead.
+function fit(lo, hi, min, max) {
+  if (hi - lo > max - min || lo < min) return min - lo;
+  return hi > max ? max - hi : 0;
+}
+
+// How far to pan (screen px) so the `card` box sits wholly inside the `area` box.
+export function revealOffset(card, area) {
+  return {
+    dx: fit(card.left, card.right, area.left, area.right),
+    dy: fit(card.top, card.bottom, area.top, area.bottom),
+  };
+}
+
+// The board is a transformed layer the browser can't scroll, so a card being
+// edited behind the phone keyboard, header or footer is panned into the room
+// they leave. Zoom never changes.
+export function revealEditing() {
+  const card = state.editingId && elMap.get(state.editingId);
+  if (!card) return;
+  const s = dom.stage.getBoundingClientRect();
+  const vv = window.visualViewport;
+  const area = vv
+    ? {
+        left: Math.max(s.left, vv.offsetLeft),
+        top: Math.max(s.top, vv.offsetTop),
+        right: Math.min(s.right, vv.offsetLeft + vv.width),
+        bottom: Math.min(s.bottom, vv.offsetTop + vv.height),
+      }
+    : { left: s.left, top: s.top, right: s.right, bottom: s.bottom };
+  // Hidden chrome measures 0 tall; the footer is measured after mobile.js lifted it.
+  const header = document.getElementById('mheader')?.getBoundingClientRect();
+  const footer = document.getElementById('mfooter')?.getBoundingClientRect();
+  if (header?.height) area.top = Math.max(area.top, header.bottom);
+  if (footer?.height) area.bottom = Math.min(area.bottom, footer.top);
+  const { dx, dy } = revealOffset(card.getBoundingClientRect(), area);
+  if (!dx && !dy) return;
+  state.cam.x += dx;
+  state.cam.y += dy;
+  applyCam();
+}
+
+// The visual viewport this much (CSS px) shorter than the layout means the
+// on-screen keyboard is up; smaller differences are browser bars.
+const KEYBOARD_MIN = 100;
+
+// Where the phone header and footer go to stay on the visible screen: null
+// while the visual viewport fills the layout (leave the CSS alone), otherwise
+// the shifts and the 1/scale that undoes a page pinch-zoom. With the keyboard
+// up the footer also stays `gap` screen px above it, because iOS's floating
+// accessory bar sits there and the page can't measure it.
+export function chromeOffset(layoutHeight, vv, gap) {
+  const scale = vv.scale || 1;
+  const keyboard = layoutHeight - vv.height * scale > KEYBOARD_MIN;
+  if (scale === 1 && !vv.offsetTop && !vv.offsetLeft && !keyboard) return null;
+  return {
+    inv: 1 / scale,
+    tx: vv.offsetLeft,
+    tyTop: vv.offsetTop,
+    tyBottom: vv.offsetTop + vv.height - layoutHeight - (keyboard ? gap / scale : 0),
+    keyboard,
+  };
+}
+
 // Two-finger pinch zoom for touch screens. Keeps the world point under the
 // initial pinch midpoint anchored to the moving midpoint, so it also pans.
 function initPinch() {

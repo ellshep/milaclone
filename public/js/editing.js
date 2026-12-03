@@ -11,6 +11,7 @@ import { reloadView } from './main.js';
 import { startRich, stopRich } from './rich.js';
 import { applyFilter } from './labels.js';
 import { postSelection } from './embed.js';
+import { revealEditing } from './viewport.js';
 
 // Selection, inline-edit mode, debounced saves, and deletion.
 
@@ -66,6 +67,7 @@ export function enterEdit(el) {
   });
   const it = state.view.items.find(i => i.id === el.dataset.id);
   el.querySelectorAll('[data-rich]').forEach(f => startRich(f, it));
+  revealEditing();
 }
 
 export function exitEdit() {
