@@ -177,7 +177,10 @@ test('a long board name wraps, Enter ends the rename, and the board card resizes
   await page.reload();
   const board = page.locator('.item.type-board');
   const title = board.locator('.btitle');
+  const titleOverflow = () => title.evaluate(el => el.scrollHeight - el.clientHeight);
   await expect(title).toHaveValue(name);
+  // The textarea grows on the next frame after its value is set.
+  await expect.poll(titleOverflow).toBe(0);
   const box = await board.boundingBox();
   const tb = await title.boundingBox();
   expect(tb.height).toBeGreaterThan(40); // wrapped onto several lines, not clipped
@@ -206,6 +209,7 @@ test('a long board name wraps, Enter ends the rename, and the board card resizes
   await resized;
   await page.reload();
   await expect(title).toHaveValue(name + '!');
+  await expect.poll(titleOverflow).toBe(0);
   expect((await board.boundingBox()).width - box.width).toBeGreaterThan(250);
   expect((await title.boundingBox()).height).toBeLessThan(tb.height);
 });
