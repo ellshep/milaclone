@@ -27,7 +27,7 @@
             "sourceId": "t-bag",
             "type": "todo",
             "x": 0,
-            "y": 10,
+            "y": 0,
             "data": { "title": "Bag", "tasks": [{ "id": "k1", "text": "Passport", "done": true }] }
           },
           {
