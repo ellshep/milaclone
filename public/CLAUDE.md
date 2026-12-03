@@ -24,7 +24,7 @@ Loaded when you work under `public/`. Rules and invariants only; feature detail 
 
 ## Rendering
 
-- `cards.js` owns all DOM rendering for items. `render()` clears `#world` and re-renders everything; `refreshItem(it)` swaps one card. Cards inside a column render as children of the column's DOM, not under `#world`. Both re-apply the label filter.
+- `cards.js` owns all DOM rendering for items, building most card types in their own modules (`todocard.js`, `tablecard.js`, `sketchcard.js`, `mediacards.js`, `boardcard.js`, `agentcard.js`). `render()` clears `#world` and re-renders everything; `refreshItem(it)` swaps one card. Cards inside a column render as children of the column's DOM, not under `#world`. Both re-apply the label filter.
 - `drag.js`: dragging a card out of a column reparents it to `#world` mid-drag and clears `in-column`; dropping onto a `.col-body` reparents and reorders siblings via `api.patchMany`. Collapsed columns aren't drop targets. Drags snap the lead card to `GRID` (shift = free).
 - **Never `innerHTML` user content.** Note bodies render with `util.js` `docToDom` (DOM-built, links limited to http(s)/mailto). `rich.js` mounts TipTap in `enterEdit` and destroys it in `exitEdit`, `import()`ing the bundle the first time any card is edited.
 - Link cards render an iframe built from the URL alone for what `util.js` `embedUrl` recognises; the server never fetches URLs (decision D4).
