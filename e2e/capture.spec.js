@@ -208,6 +208,21 @@ test('video files seek past 0 so Safari paints a thumbnail', async ({ page }) =>
   await expect(page.locator('#world > .item.type-file video')).toHaveAttribute('src', /^\/uploads\/.+\.mp4#t=0\.1$/);
 });
 
+// #162: a file card's Open link only ever points at an http(s) address.
+test("a file card's Open links an upload but never a javascript: src", async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  await api(page, 'POST', '/api/item', { canvasId, type: 'file', data: { name: 'x.pdf', src: 'javascript:alert(1)' } });
+  await page.reload();
+  await expect(page.locator('#world > .item.type-file .fopen')).toHaveAttribute('href', '#');
+  await page.setInputFiles('#uploadInput', {
+    name: 'real.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF'),
+  });
+  const uploaded = page.locator('#world > .item.type-file', { hasText: 'real.pdf' });
+  await expect(uploaded.locator('.fopen')).toHaveAttribute('href', /^\/uploads\/.+\.pdf$/);
+});
+
 // ---- review regressions ----------------------------------------------------
 
 test('clicking an image selects it without editing, so Delete removes it', async ({ page }) => {

@@ -1,6 +1,6 @@
 'use strict';
 
-import { colorVar, lucideEl, normalizeUrl, embedUrl, fileIcon } from './util.js';
+import { colorVar, lucideEl, normalizeUrl, httpHref, embedUrl, fileIcon } from './util.js';
 import { saveData } from './editing.js';
 import { openLightbox } from './lightbox.js';
 
@@ -78,7 +78,7 @@ export function buildFile(el, it) {
   const open = document.createElement('a');
   open.className = 'fopen';
   open.setAttribute('data-nodrag', '');
-  open.href = it.data.src || '#';
+  open.href = httpHref(it.data.src);
   open.target = '_blank';
   open.rel = 'noopener';
   open.download = it.data.name || '';
