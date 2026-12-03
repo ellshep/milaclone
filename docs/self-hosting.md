@@ -209,6 +209,10 @@ backup, rebuild and health check as a manual deploy) and adds:
   to `.autodeploy-failed` and skipped until a newer commit lands on `main`, so
   a bad build isn't rebuilt (and backed up) every hour. The app keeps running
   the last version that started.
+- **A cheap check when nothing changed.** Each run reads `main`'s commit with
+  one `git ls-remote` and, if that commit is already deployed, probes
+  `/api/health` once on localhost. A healthy app means it exits silently, with
+  no fetch, backup or Docker command; an app that isn't answering is redeployed.
 - **Optional phone notification** after each deploy or failure (below).
 
 ### One-time setup on the server

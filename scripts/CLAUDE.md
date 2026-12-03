@@ -20,4 +20,4 @@ Reads one `milaclone-import/1` file (lists, each `{ new: true }` or an existing 
 
 ## Deploy (`deploy.sh`, `autodeploy.sh`)
 
-`deploy/systemd/milaclone-deploy.{service,timer}` run `autodeploy.sh` hourly on the server. It wraps `deploy.sh` with a `flock`, skips a commit that already failed (`.autodeploy-failed`) until `main` moves, and can POST to `AUTODEPLOY_NOTIFY_URL` (from `.env.autodeploy`). Polling only, by choice: nothing public reaches the server. `deploy.sh` saves a database snapshot to `backups/` before every redeploy. Documented in `docs/self-hosting.md`.
+`deploy/systemd/milaclone-deploy.{service,timer}` run `autodeploy.sh` hourly on the server. It wraps `deploy.sh` with a `flock`; a run with nothing new does only `git ls-remote` and one `/api/health` probe, silently (redeploying if the app is down). It skips a commit that already failed (`.autodeploy-failed`) until `main` moves, and can POST to `AUTODEPLOY_NOTIFY_URL` (from `.env.autodeploy`). Polling only, by choice: nothing public reaches the server. `deploy.sh` saves a database snapshot to `backups/` before every redeploy. Documented in `docs/self-hosting.md`.
