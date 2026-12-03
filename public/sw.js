@@ -1,12 +1,24 @@
 // Network-first offline shell (U2.2): every GET goes to the network and refreshes
-// the cache; only when the network fails is the cached copy served. Writes and
-// the database backup always go straight to the network.
-const CACHE = 'mila-v2';
+// the cache; only when the network fails is the cached copy served. Writes, the
+// database backup and uploads always go straight to the network.
+// mila-v3 drops the uploads earlier versions stored (#167).
+const CACHE = 'mila-v3';
 const CDN = ['https://unpkg.com', 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
+
+// Uploads skip the cache so a file purged from Trash is never served from it (#167);
+// the decoded path also catches an encoded /%75ploads/ URL. An undecodable path skips it too.
+const isUpload = url => {
+  try {
+    return decodeURIComponent(url.pathname).startsWith('/uploads/');
+  } catch {
+    return true;
+  }
+};
 
 // Same-origin query URLs (each search prefix, ?limit=) would pile up unevicted, so they skip the cache.
 const cacheable = url =>
-  (url.origin === self.location.origin && url.pathname !== '/api/backup' && !url.search) || CDN.includes(url.origin);
+  (url.origin === self.location.origin && url.pathname !== '/api/backup' && !url.search && !isUpload(url)) ||
+  CDN.includes(url.origin);
 
 // 206 (a media range) can't be stored; opaque is a no-cors CDN script or stylesheet.
 const storable = res => res.status === 200 || res.type === 'opaque';
