@@ -193,6 +193,8 @@ npm run deadcode     # unused files, exports and dependencies (knip)
 cd addons/voice/pipeline && pip install -r requirements-dev.txt && python -m pytest   # voice add-on
 ```
 
+`npm test` requires a Unix-style `ps` on your `PATH` for the [server boot test](test/boot.test.js).
+
 The backend is Express with `better-sqlite3`. The frontend is vanilla ES modules
 with no framework, and the only build step is the rich-text editor, which the
 server bundles at boot. [CLAUDE.md](CLAUDE.md) explains the architecture.

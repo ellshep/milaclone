@@ -189,8 +189,9 @@ Worth knowing:
   so a browser refresh alone won't pick up edits in your checkout.
 - **Live-editing on the server:** `docker compose watch` syncs `public/` into the
   running container and restarts the backend on `server.js` / `routes.js` /
-  `db.js` edits. Good for poking at something, but changes live only in that
-  container until you commit and rebuild.
+  `db.js` edits. After an edit to `public/js/editor.js` has synced, run
+  `docker compose restart app` to regenerate the editor bundle. Changes live
+  only in that container until you commit and rebuild.
 
 ## Deploy automatically on push
 
