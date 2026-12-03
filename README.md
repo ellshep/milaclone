@@ -185,7 +185,7 @@ You can set these environment variables: `PORT` (default 4321), `HOST`
 ## Development
 
 ```bash
-npm test             # API tests (80% coverage floor)
+npm test             # backend tests (80% coverage floor)
 npm run test:ui      # front-end unit tests (Vitest)
 npm run test:e2e     # Playwright (run `npx playwright install` once first)
 npm run lint && npm run format

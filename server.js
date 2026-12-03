@@ -21,6 +21,8 @@ async function start() {
       logLevel: 'warning',
     });
   } finally {
+    // The running server has no further builds. test/boot.test.js checks
+    // that the build service exits while the server stays up.
     await esbuild.stop();
   }
 

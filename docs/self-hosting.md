@@ -185,9 +185,8 @@ Worth knowing:
   path where `better-sqlite3` recompiles.
 - **Only `app` rebuilds.** The `tailscale` service runs a published image, so
   `--build` leaves it alone unless its own config changed.
-- **Rebuild after editing `public/`.** The frontend has no build step, but it's
-  copied into the image, so a browser refresh alone won't show server-side
-  changes until you rebuild.
+- **Rebuild after editing `public/`.** Docker copies these files into the image,
+  so a browser refresh alone won't pick up edits in your checkout.
 - **Live-editing on the server:** `docker compose watch` syncs `public/` into the
   running container and restarts the backend on `server.js` / `routes.js` /
   `db.js` edits. Good for poking at something, but changes live only in that
