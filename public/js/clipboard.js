@@ -36,22 +36,22 @@ export function copySelected(cut, viaEvent = false) {
   closeCtx();
 }
 
-// Copy (or move, for cut) each card to this board (or `canvasId`), keeping their
-// layout relative to the first one, which lands at (x, y). Cards from another
-// board, whose positions we don't have here, cascade instead.
+// Copy (or move, for cut) the cards to this board (or `canvasId`) in one request,
+// so lines between them come along, keeping their layout relative to the first
+// one, which lands at (x, y). Cards from another board, whose positions we don't
+// have here, cascade instead. A failed write places nothing.
 async function placeAll(ids, cut, x, y, canvasId = state.view.canvas.id) {
   await flushAllSaves(false); // the server copies what it has: send edits still in the 400 ms debounce
   const src = ids.map(id => state.view.items.find(i => i.id === id));
   const anchor = src.find(s => s && !s.parentItemId);
-  const placed = [];
-  for (const [n, id] of ids.entries()) {
+  const items = ids.map((id, n) => {
     const s = src[n];
     const free = s && anchor && !s.parentItemId;
     const off = free ? { dx: s.x - anchor.x, dy: s.y - anchor.y } : { dx: (n + 1) * 24, dy: (n + 1) * 24 };
-    const to = { canvasId, x: Math.round(x + off.dx), y: Math.round(y + off.dy) };
-    const it = cut ? await api.move(id, to) : await api.copy(id, to);
-    if (it) placed.push(it.id); // api already reported a failure
-  }
+    return { id, x: Math.round(x + off.dx), y: Math.round(y + off.dy) };
+  });
+  const res = await (cut ? api.moveItems : api.copyItems)({ canvasId, items });
+  const placed = res ? res.items.map(it => it.id) : []; // api already reported a failure
   if (!placed.length) return null;
   await reloadView();
   selectIds(canvasId === state.view.canvas.id ? placed : []);

@@ -181,3 +181,35 @@ test('a diagonal line is boxed by its stroke, and cmd+D never makes a hidden cop
   await page.waitForTimeout(300);
   expect((await items(page, id)).length).toBe(1);
 });
+
+test('#168: cut two connected cards and paste them on another board, the line comes along; duplicates are joined', async ({
+  page,
+}) => {
+  const id = await freshCanvas(page);
+  const other = (await post(page, { canvasId: id, type: 'board', x: 100, y: 450, data: { title: 'Elsewhere' } })).data
+    .childCanvasId;
+  const a = await post(page, { canvasId: id, type: 'note', x: 100, y: 120, data: { body: 'From' } });
+  const b = await post(page, { canvasId: id, type: 'note', x: 600, y: 160, data: { body: 'To' } });
+  const line = await post(page, { canvasId: id, type: 'line', data: { from: { id: a.id }, to: { id: b.id } } });
+  await page.reload();
+  await page.locator(`.item[data-id="${a.id}"]`).click();
+  await page.locator(`.item[data-id="${b.id}"]`).click({ modifiers: ['Shift'] });
+  await page.keyboard.press('ControlOrMeta+x');
+
+  await page.evaluate(h => (location.hash = h), '#' + other);
+  await expect(page.locator('#crumbs')).toContainText('Elsewhere');
+  const moved = page.waitForResponse(r => r.url().endsWith('/api/items/move'));
+  await page.keyboard.press('ControlOrMeta+v');
+  await moved;
+  await expect(page.locator('#lines .line-stroke')).toHaveCount(1);
+  const pasted = (await items(page, other)).find(i => i.type === 'line');
+  expect([pasted.id, pasted.data.from, pasted.data.to]).toEqual([line.id, { id: a.id }, { id: b.id }]);
+
+  // The pasted cards stay selected: duplicating them joins the copies with a new line.
+  const copied = page.waitForResponse(r => r.url().endsWith('/api/items/copy'));
+  await page.keyboard.press('ControlOrMeta+d');
+  const copies = (await (await copied).json()).items.map(i => i.id);
+  await expect(page.locator('#lines .line-stroke')).toHaveCount(2);
+  const joined = (await items(page, other)).find(i => i.type === 'line' && i.id !== line.id);
+  expect([joined.data.from, joined.data.to]).toEqual(copies.map(c => ({ id: c })));
+});

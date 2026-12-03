@@ -133,7 +133,7 @@ test('Send to parent moves the selection up beside the board it came from', asyn
 
   await page.keyboard.press('ControlOrMeta+a');
   await page.locator(`[data-id="${note.id}"]`).click({ button: 'right' });
-  const moved = page.waitForResponse(r => r.url().includes(`/api/item/${note.id}/move`));
+  const moved = page.waitForResponse(r => r.url().endsWith('/api/items/move'));
   await page.locator('#ctxmenu').getByRole('button', { name: 'Send 2 to fixture' }).click();
   await moved;
   await expect(page.locator('.item')).toHaveCount(0);
@@ -166,7 +166,7 @@ test('dragging a card onto a breadcrumb moves it to that board', async ({ page }
   await page.mouse.down();
   await page.mouse.move(crumb.x + crumb.width / 2, crumb.y + crumb.height / 2, { steps: 12 });
   await expect(page.locator('#crumbs .crumb.drop-target')).toHaveText('fixture');
-  const moved = page.waitForResponse(r => r.url().includes(`/api/item/${note.id}/move`));
+  const moved = page.waitForResponse(r => r.url().endsWith('/api/items/move'));
   await page.mouse.up();
   await moved;
   await expect(card).toHaveCount(0);
@@ -199,7 +199,7 @@ test('dragging cards onto a board card moves them into that board', async ({ pag
   await page.mouse.down();
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
   await expect(page.locator(`[data-id="${buick.id}"]`)).toHaveClass(/drop-target/);
-  const moved = page.waitForResponse(r => r.url().includes(`/api/item/${b.id}/move`));
+  const moved = page.waitForResponse(r => r.url().endsWith('/api/items/move'));
   await page.mouse.up();
   await moved;
   await expect(page.locator('.item.type-note')).toHaveCount(0);

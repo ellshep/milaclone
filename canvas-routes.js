@@ -265,7 +265,8 @@ router.patch('/api/items', (req, res) => {
 });
 
 // Copy (deep: column cards, nested boards and everything on them) or move an
-// item to { canvasId, x, y }. Used by paste, cut/paste and duplicate.
+// item to { canvasId, x, y }. The MCP add-on and templates use these; the board's
+// paste, cut/paste and duplicate send all their cards at once to /api/items/*.
 function placeTarget(req, res) {
   const b = req.body || {};
   if (!stmt.getItem.get(req.params.id)) {
@@ -276,22 +277,55 @@ function placeTarget(req, res) {
     res.status(400).json({ error: 'bad canvasId' });
     return null;
   }
-  return { canvasId: b.canvasId, x: Math.round(b.x || 0), y: Math.round(b.y || 0) };
+  return { canvasId: b.canvasId, list: [{ id: req.params.id, x: Math.round(b.x || 0), y: Math.round(b.y || 0) }] };
 }
 
 router.post('/api/item/:id/copy', (req, res) => {
   const t = placeTarget(req, res);
   if (!t) return;
-  const newId = db.transaction(() => copyItemDeep(req.params.id, t.canvasId, t.x, t.y))();
+  const [newId] = db.transaction(() => copyItemDeep(t.list, t.canvasId))();
   res.json(rowToItem(stmt.getItem.get(newId)));
 });
 
 router.post('/api/item/:id/move', (req, res) => {
   const t = placeTarget(req, res);
   if (!t) return;
-  const ok = db.transaction(() => moveItemDeep(req.params.id, t.canvasId, t.x, t.y))();
+  const ok = db.transaction(() => moveItemDeep(t.list, t.canvasId))();
   if (!ok) return res.status(400).json({ error: 'cannot move a board inside itself' });
   res.json(rowToItem(stmt.getItem.get(req.params.id)));
+});
+
+// Copy or move several cards in one transaction: { canvasId, items: [{ id, x, y }] }.
+// Lines between them come along only this way (db.js). Replies { items } in
+// request order: the moved items, or the root of each copy.
+function batchTarget(req, res) {
+  const b = req.body || {};
+  const fail = (status, error) => void res.status(status).json({ error });
+  if (typeof b.canvasId !== 'string' || !stmt.getCanvas.get(b.canvasId)) return fail(400, 'bad canvasId');
+  if (!Array.isArray(b.items) || !b.items.length) return fail(400, 'items must be a non-empty array');
+  if (!b.items.every(e => typeof e?.id === 'string' && stmt.getItem.get(e.id))) return fail(404, 'not found');
+  return {
+    canvasId: b.canvasId,
+    list: b.items.map(e => ({ id: e.id, x: Math.round(+e.x || 0), y: Math.round(+e.y || 0) })),
+  };
+}
+// null for a listed line left behind because one of its cards wasn't copied.
+const itemsReply = (res, ids) => res.json({ items: ids.map(i => stmt.getItem.get(i)).map(r => r && rowToItem(r)) });
+
+router.post('/api/items/copy', (req, res) => {
+  const t = batchTarget(req, res);
+  if (t) itemsReply(res, db.transaction(() => copyItemDeep(t.list, t.canvasId))());
+});
+
+router.post('/api/items/move', (req, res) => {
+  const t = batchTarget(req, res);
+  if (!t) return;
+  if (!db.transaction(() => moveItemDeep(t.list, t.canvasId))())
+    return res.status(400).json({ error: 'cannot move a board inside itself' });
+  itemsReply(
+    res,
+    t.list.map(e => e.id)
+  );
 });
 
 // ---- Search ----------------------------------------------------------------

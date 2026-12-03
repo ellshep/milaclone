@@ -20,7 +20,7 @@ Loaded when you work under `public/`. Rules and invariants only; feature detail 
 - Zoom keys run before the typing guard so the browser never zooms the page.
 - `util.js` `isTyping()` is the shared "keyboard belongs to a field" check; it includes a rich body whose editor is still loading.
 - While any `<dialog>` is open, `main.js` ignores global shortcuts. While Quick notes is open, `main.js` hands it the keyboard and pointer (`isQuickNotesOpen()`).
-- Keyboard copy/cut ride the `copy`/`cut` events (not keydown) and write a `milaclone:item:<id>:copy|cut` marker to the system clipboard; pasting it deep-copies via `/copy` (or `/move` for cut).
+- Keyboard copy/cut ride the `copy`/`cut` events (not keydown) and write a `milaclone:item:<id>:copy|cut` marker to the system clipboard; pasting sends every card in one `/api/items/copy` (`/move` for cut).
 
 ## Rendering
 
@@ -35,7 +35,7 @@ Loaded when you work under `public/`. Rules and invariants only; feature detail 
 
 ## Lines
 
-`lines.js` draws `line` items in one `<svg id="lines">` at the back of `#world`, not as cards: `render()` skips them and calls `drawLines()`, and a `MutationObserver` on `#world` redraws once per frame so attached ends follow cards. Each end is `{ id }` (clipped to that card's edge) or a free `{ x, y }`. `db.js` `collectSubtree` counts a card's attached lines as part of it (trashed, restored and purged with it); copy/move keep a line only when both attached ends travel too. A lone line is never copied or duplicated, and drag/nudge leave lines alone. The `<g>` sits in `elMap`, so selection, marquee and Delete work unchanged. Pinned comments (`pins.js`, a `comment` with `data.anchor`) follow the same rules: drawn in `#pins` from `drawLines()`, never by `render()`, and carried by `collectSubtree` with their card. Their `data.entries` stay plain text: `db.js` `toRich` and `migrateRichText` skip them.
+`lines.js` draws `line` items in one `<svg id="lines">` at the back of `#world`, not as cards: `render()` skips them and calls `drawLines()`, and a `MutationObserver` on `#world` redraws once per frame so attached ends follow cards. Each end is `{ id }` (clipped to that card's edge) or a free `{ x, y }`. `db.js` `collectSubtree` counts a card's attached lines as part of it (trashed, restored and purged with it); copy/move keep a line only when all its cards are in one request (`/api/items/*`); an end whose card leaves alone becomes a free point. A lone line is never copied or duplicated, and drag/nudge leave lines alone. The `<g>` sits in `elMap`, so selection, marquee and Delete work unchanged. Pinned comments (`pins.js`, a `comment` with `data.anchor`) follow the same rules: drawn in `#pins` from `drawLines()`, never by `render()`, and carried by `collectSubtree` with their card. Their `data.entries` stay plain text: `db.js` `toRich` and `migrateRichText` skip them.
 
 ## Organisation
 

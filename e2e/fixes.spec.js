@@ -100,7 +100,7 @@ test('duplicating right after typing copies the last words (AU10)', async ({ pag
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1);
   await page.keyboard.type('last words');
   await page.locator('.item.type-note').click({ button: 'right' });
-  const copied = page.waitForResponse(r => /\/api\/item\/[^/]+\/copy$/.test(r.url()));
+  const copied = page.waitForResponse(r => r.url().endsWith('/api/items/copy'));
   await page.locator('#ctxmenu .ctx-item', { hasText: 'Duplicate' }).click();
   await copied;
   const texts = (await (await page.request.get('/api/canvas/' + canvasId)).json()).items.map(i => i.data.text);
