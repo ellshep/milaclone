@@ -183,6 +183,34 @@ it.each(['before', 'after'])('recovers when a parallel Focus read fails %s the h
   expect(status().textContent).toMatch(/^Offline/);
 });
 
+// #243: a health response must not erase a request failure newer than its headers.
+it.each(['before', 'after'])('keeps a newer outage that reports %s the health body finishes', async order => {
+  let body;
+  const probe = new Response(new ReadableStream({ start: controller => (body = controller) }));
+  const json = vi.spyOn(probe, 'json');
+  const read = Promise.withResolvers();
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(probe).mockReturnValueOnce(read.promise);
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(json).toHaveBeenCalledOnce());
+
+  const pending = readJSON('/api/todos');
+  const finishRead = async () => {
+    const error = new TypeError('Failed to fetch');
+    read.reject(error);
+    await expect(pending).rejects.toBe(error);
+  };
+  if (order === 'before') await finishRead();
+  body.enqueue(new TextEncoder().encode('{"ok":true}'));
+  body.close();
+  await json.mock.results[0].value;
+  if (order === 'after') {
+    expect(status().textContent).toBe('');
+    await finishRead();
+  }
+  expect(status().textContent).toMatch(/^Offline/);
+});
+
 // #243: an old read failure cannot override a newer disconnect or recovery.
 it.each(['before', 'after'])('ignores a pre-outage read that fails %s the recovery probe returns', async order => {
   let failRead, finishProbe;
