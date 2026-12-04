@@ -255,6 +255,7 @@ async function saveOrder(ids) {
     });
     if (!r.ok) throw new Error(String(r.status));
     tasks = (await r.json()).tasks;
+    loadFailed = false;
     setOnline(epoch);
     render();
   } catch {

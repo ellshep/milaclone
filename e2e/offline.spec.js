@@ -111,6 +111,32 @@ test('announces a failed Search read inside the active dialog', async ({ page, c
   expect(node.attributes.slice(id, id + 2)).toEqual(['id', 'offline-banner']);
 });
 
+test('a Focus order response replaces the failed-load prompt with its task list', async ({ page }) => {
+  const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
+  await page.route('**/api/focus?limit=all', route => route.fulfill({ json: { tasks: [task] } }));
+  await page.goto('/focus#list');
+  await expect(page.getByText(task.text, { exact: true })).toBeVisible();
+
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route('**/api/focus/order', async route => {
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ json: { tasks: [{ ...task, tier: 'queue' }] } });
+  });
+  await page.getByRole('button', { name: 'Reset' }).click();
+  await started.promise;
+  await page.route('**/api/focus?limit=all', route =>
+    route.fulfill({ status: 503, json: { error: 'Service unavailable' } })
+  );
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.locator('#empty')).toContainText('Use refresh to try again.');
+  release.resolve();
+
+  await expect(page.getByText(task.text, { exact: true })).toBeVisible();
+  await expect(page.locator('#empty')).toBeHidden();
+});
+
 test.describe('Offline banner on a narrow phone', () => {
   test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
   const topInset = 47;
