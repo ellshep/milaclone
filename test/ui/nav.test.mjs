@@ -202,6 +202,22 @@ describe('openCanvas', () => {
     expect(location.hash).toBe('#' + RECIPES.canvas.id);
   });
 
+  it('falls back on a newer 404 before an older cached body completes', async () => {
+    await openCanvas(RECIPES.canvas.id, { replace: true });
+    let stream;
+    const body = new ReadableStream({ start: controller => (stream = controller) });
+    fetch.mockResolvedValueOnce(new Response(body, { headers: { 'X-Mila-Cache': 'hit' } }));
+    const older = openCanvas(RECIPES.canvas.id);
+    fetch.mockResolvedValueOnce(Response.json({ error: 'not found' }, { status: 404 }));
+    await openCanvas(RECIPES.canvas.id);
+    const fallback = state.view;
+    expect(fallback.canvas.id).toBe(HOME.canvas.id);
+    stream.enqueue(new TextEncoder().encode(JSON.stringify(RECIPES)));
+    stream.close();
+    await older;
+    expect({ view: state.view, offline: isOffline() }).toEqual({ view: fallback, offline: false });
+  });
+
   it.each([
     [true, false],
     [true, true],

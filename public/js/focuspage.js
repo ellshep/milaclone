@@ -147,7 +147,7 @@ function showList(view, request, { batch, reconciling = false }) {
   render();
 }
 
-async function load({ reconciling = false } = {}) {
+async function load({ reconciling = false, manual = false } = {}) {
   if (holds.size() || saving.size) return;
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
@@ -167,7 +167,7 @@ async function load({ reconciling = false } = {}) {
       recoveringOrder = null;
       return;
     }
-    if (loadFailed === false && (preserveList || writingDone)) return;
+    if (!manual && loadFailed === false && (preserveList || writingDone)) return;
     loadFailed = true;
     if (tasks.length) renderMessage();
     else render();
@@ -447,7 +447,7 @@ resetBtn.addEventListener('click', () => saveOrder([]));
 
 // ---- Controls and refetching ---------------------------------------------------
 
-$('#refresh').addEventListener('click', load);
+$('#refresh').addEventListener('click', () => load({ manual: true }));
 window.addEventListener('hashchange', render);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') load();

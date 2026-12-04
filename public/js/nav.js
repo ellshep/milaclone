@@ -24,7 +24,7 @@ let navSeq = 0;
 let requestSeq = 0;
 let appliedSeq = 0;
 let navTarget = null;
-let pendingOpens = 0;
+const pendingOpens = new Map();
 let missingOpen = null;
 
 function readSnapshot(id) {
@@ -56,15 +56,15 @@ export async function openCanvas(id, { replace = false } = {}) {
   if (id !== navTarget) {
     navTarget = id;
     navSeq = seq;
-    pendingOpens = 0;
+    pendingOpens.clear();
     missingOpen = null;
   }
   const nav = navSeq;
   const hashAtStart = location.hash;
-  pendingOpens++;
+  pendingOpens.set(seq, hashAtStart);
   const view = await readSnapshot(id);
   if (nav !== navSeq) return;
-  pendingOpens--;
+  pendingOpens.delete(seq);
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
   const matchesHash = matchesOpenHash(id, hashAtStart);
@@ -72,11 +72,16 @@ export async function openCanvas(id, { replace = false } = {}) {
   if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq)) {
     missingOpen = { seq, hash: hashAtStart, view };
   }
-  if (pendingOpens === 0 && missingOpen) {
+  if (
+    missingOpen &&
+    ![...pendingOpens].some(([openSeq, hash]) => openSeq > missingOpen.seq && matchesOpenHash(id, hash))
+  ) {
     const missing = missingOpen;
     missingOpen = null;
     if ((!usable || seq < missing.seq) && matchesOpenHash(id, missing.hash) && !isStaleSnapshot(id, missing.seq)) {
       if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
+      navSeq = requestSeq;
+      pendingOpens.clear();
       if (!state.view.canvas) state.view = missing.view;
       toast('Board not found');
       return;
@@ -116,6 +121,6 @@ export async function reloadView() {
 export function initNav() {
   window.addEventListener('hashchange', () => {
     const id = location.hash.slice(1);
-    if (id && (id !== navTarget || (pendingOpens === 0 && id !== state.view.canvas?.id))) openCanvas(id);
+    if (id && (id !== navTarget || (pendingOpens.size === 0 && id !== state.view.canvas?.id))) openCanvas(id);
   });
 }

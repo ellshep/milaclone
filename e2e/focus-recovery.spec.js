@@ -154,23 +154,38 @@ test('a failed Focus refresh preserves the remaining task while Done is pending'
   await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
   await page.goto('/focus');
   const done = page.getByRole('button', { name: `Hold to finish: ${books.text}` });
+  const refresh = page.getByRole('button', { name: 'Refresh' });
   await expect(done).toBeVisible();
 
   const refreshing = Promise.withResolvers();
   const finishing = Promise.withResolvers();
   await page.route(focusRead, route => refreshing.resolve(route));
   await page.route(`**/api/focus/${books.id}/done`, route => finishing.resolve(route));
-  await page.getByRole('button', { name: 'Refresh' }).click();
+  const [outcome] = await watchFocusRead(page);
+  await refresh.click();
   const read = await refreshing.promise;
   await done.evaluate(button => button.click());
   const write = await finishing.promise;
 
-  await read.fulfill({ status: 503, json: { error: 'Service unavailable' } });
-  await expect(page.locator('#offline-banner')).toBeVisible();
+  await read.fulfill({ ...unavailable, headers: outcome.headers });
+  await outcome.handled;
+  const banner = page.locator('#offline-banner');
+  await expect(banner).toBeVisible();
   const titles = page.locator('#three .title');
   await expect(titles).toHaveText([books.text, rent.text]);
   await write.fulfill({ json: { ok: true } });
   await expect(titles).toHaveText([rent.text]);
+  await expect(banner).toBeHidden();
+  const retry = page.getByText("Can't reach the board. Use refresh to try again.");
+  await expect(retry).toBeVisible();
+  await refresh.evaluate(button => button.blur());
+  await page.mouse.move(-10, -10);
+  await expect(refresh).toHaveCSS('opacity', '1');
+
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent, milk] } }), { times: 1 });
+  await refresh.click();
+  await expect(titles).toHaveText([rent.text, milk.text]);
+  await expect(retry).toBeHidden();
 });
 
 test('a Focus refresh sent before an order rejection keeps that rejection visible', async ({ page }) => {
