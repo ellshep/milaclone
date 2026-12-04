@@ -30,7 +30,7 @@ review:
       instructions: |
         Prose changes only; do not request test coverage. CLAUDE.md files have word caps checked by `npm run check:docs`, so do not ask for additions there unless not knowing the fact would cause a bug. Working logs and status notes do not belong in the repo.
 auto_fix:
-  review: 1
+  review: 0
 pr:
   appendix: minimal
   intent:
