@@ -17,7 +17,7 @@ const TOKEN = 'copy-move-test-token';
 process.env.TASK_API_TOKEN = TOKEN;
 
 const express = require('express');
-const { db } = require('../db');
+const { db, stmt } = require('../db');
 const app = express();
 app.use(require('../routes'));
 
@@ -146,8 +146,9 @@ test('#124 copied to-dos have no move history and document checklists keep their
     const [fresh] = copied.data.tasks;
     assert.notEqual(fresh.id, taskId);
     assert.equal(fresh.text, 'Buy tape');
-    assert.equal(Object.hasOwn(fresh, 'moved'), false);
-    assert.equal(lists.find(list => list.id === copied.id).tasks[0].moved, null);
+    assert.equal(fresh.moved, null);
+    const [stored] = JSON.parse(stmt.getItem.get(copied.id).data).tasks;
+    assert.equal(Object.hasOwn(stored, 'moved'), false);
   }
   assert.equal(batch.body.items[1].data.tasks[0].moved, true);
   assert.deepEqual(lists.find(list => list.id === to.id).tasks[0].moved, task.moved);

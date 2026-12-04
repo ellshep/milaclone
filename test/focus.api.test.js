@@ -411,7 +411,7 @@ test('#124 client move history on new board tasks cannot skip nightly filing', a
   assert.equal(filed.status, 200);
   assert.deepEqual(
     { created: filing.data.tasks[0].moved, appended: savedTask.moved, focus: candidate.moved, filed: filed.body.moved },
-    { created: undefined, appended: undefined, focus: null, filed: 1 }
+    { created: null, appended: null, focus: null, filed: 1 }
   );
   const lists = (await json('GET', '/api/todos')).body.lists;
   const moved = lists.find(l => l.id === filing.id).tasks.find(task => task.id === id).moved;
