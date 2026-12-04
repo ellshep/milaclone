@@ -29,9 +29,13 @@ function readSnapshot(id) {
   return api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
 }
 
+function isStaleSnapshot(id, seq) {
+  return id === state.view.canvas?.id && seq < appliedSeq;
+}
+
 function applySnapshot(id, seq, view) {
   if (!view?.canvas || view.error || view.errorStatus) return false;
-  if (id === state.view.canvas?.id && seq < appliedSeq) return false;
+  if (isStaleSnapshot(id, seq)) return false;
   appliedSeq = seq;
   state.view = view;
   acceptCachedRead(view);
@@ -51,7 +55,7 @@ export async function openCanvas(id, { replace = false } = {}) {
   if (location.hash !== hashAtStart && location.hash.slice(1) !== id) return;
   const prevId = state.view.canvas?.id;
   if (view?.errorStatus === 404) {
-    if (seq < appliedSeq) return;
+    if (isStaleSnapshot(id, seq)) return;
     if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
     if (!state.view.canvas) state.view = view;
     toast('Board not found');
@@ -76,11 +80,10 @@ export async function openCanvas(id, { replace = false } = {}) {
 // moving the camera.
 export async function reloadView() {
   const id = state.view.canvas.id;
-  const nav = navSeq;
   const hash = location.hash;
   const seq = ++requestSeq;
   const view = await readSnapshot(id);
-  if (nav !== navSeq || hash !== location.hash || state.view.canvas?.id !== id) return;
+  if (hash !== location.hash || state.view.canvas?.id !== id) return;
   if (!applySnapshot(id, seq, view)) return;
   render();
   updateSelectionChrome();

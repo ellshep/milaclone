@@ -202,6 +202,29 @@ describe('openCanvas', () => {
     expect(location.hash).toBe('#' + RECIPES.canvas.id);
   });
 
+  it('falls back from a missing board after the displayed board reloads', async () => {
+    await openCanvas(RECIPES.canvas.id, { replace: true });
+    const missingId = 'c_trashedBoard1';
+    history.replaceState(history.state, '', '#' + missingId);
+    const missing = Promise.withResolvers();
+    fetch.mockReturnValueOnce(missing.promise);
+    const opening = openCanvas(missingId);
+    await reloadView();
+    expect(crumbs()).toEqual(['Home', 'Recipes']);
+
+    const cached = Promise.withResolvers();
+    fetch.mockReturnValueOnce(cached.promise);
+    const reloading = reloadView();
+    missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+    await opening;
+    cached.resolve(Response.json(RECIPES, { headers: { 'X-Mila-Cache': 'hit' } }));
+    await reloading;
+
+    expect(crumbs()).toEqual(['Home']);
+    expect(location.hash).toBe('#' + HOME.canvas.id);
+    expect(isOffline()).toBe(false);
+  });
+
   it('says so when Home itself cannot be found', async () => {
     state.rootCanvasId = 'c_missingHome1';
     await openCanvas('c_missingHome1');
@@ -249,6 +272,25 @@ describe('reloadView', () => {
     delayed.resolve(Response.json({ ...HOME, items: [] }));
     await older;
     expect(state.view.items).toEqual([]);
+    expect(isOffline()).toBe(false);
+  });
+
+  it('applies a pending reload when opening a different board fails', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    const delayed = Promise.withResolvers();
+    fetch.mockReturnValueOnce(delayed.promise);
+    const reloading = reloadView();
+
+    fetch.mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }));
+    await openCanvas(RECIPES.canvas.id);
+    expect(state.view.items).toEqual(HOME.items);
+    expect(location.hash).toBe('#' + HOME.canvas.id);
+    expect(isOffline()).toBe(true);
+
+    delayed.resolve(Response.json({ ...HOME, items: [] }));
+    await reloading;
+    expect(state.view.items).toEqual([]);
+    expect(location.hash).toBe('#' + HOME.canvas.id);
     expect(isOffline()).toBe(false);
   });
 });
