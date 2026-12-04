@@ -93,8 +93,20 @@ function canMoveFilingLog(itemId) {
   );
 }
 
-function canCreateFilingLog() {
-  return !filingLogSource(rootCanvasId(), filingLogId());
+function validCreate(body) {
+  if (body.type === 'board') return body.canvasId === rootCanvasId() && body.data?.title === 'Logs';
+  return body.type === 'document' && body.data && typeof body.data === 'object' && !Array.isArray(body.data);
+}
+
+// The caller checks this in the same transaction that inserts the board or card.
+function createTarget(item, logToMove) {
+  const target = filingLogTarget();
+  if (target.id !== (item.type === 'board' ? null : item.canvasId)) return null;
+  const sourceOk =
+    logToMove === undefined
+      ? !filingLogSource(rootCanvasId(), filingLogId())
+      : typeof logToMove === 'string' && canMoveFilingLog(logToMove);
+  return sourceOk ? target : null;
 }
 
 function filingLogRevision(data) {
@@ -418,7 +430,8 @@ module.exports.filingLog = {
   filingLogState,
   filingLogTarget,
   canAppendFilingLog,
-  canCreateFilingLog,
+  validCreate,
+  createTarget,
   canMoveFilingLog,
   recordFilingLog,
 };
