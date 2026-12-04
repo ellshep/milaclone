@@ -39,12 +39,13 @@ let tasks = [];
 let loadFailed = null;
 let listRequest = 0;
 let lastListSuccess = 0;
+let appliedListRequest = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 let writingDone = 0;
 const orderWrites = new Set();
 let orderBatch = 0;
-let committedOrderBatch = 0;
+let committedOrder = { request: 0, batch: 0 };
 let acceptedOrderBatch = 0;
 let rejectedOrder = { batch: -1, request: 0 };
 let reconcileOrder = false;
@@ -53,6 +54,7 @@ let deferredList = null;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
 const busyForReconciliation = () => saving || orderWrites.size || holds.size || drag;
+const orderCovered = write => write.committedAt > 0 && write.committedAt <= appliedListRequest;
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -66,7 +68,7 @@ function showMessage(text) {
   emptyEl.hidden = !text;
 }
 
-function showList(view, request, { batch = 0, reconciling = false } = {}) {
+function showList(view, request, { batch, reconciling = false }) {
   if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
   lastListSuccess = request;
@@ -79,6 +81,7 @@ function showList(view, request, { batch = 0, reconciling = false } = {}) {
     deferredList = null;
   }
   tasks = view.tasks;
+  appliedListRequest = request;
   loadFailed = false;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // An earlier Refresh can update the rows without dismissing newer feedback.
@@ -86,13 +89,16 @@ function showList(view, request, { batch = 0, reconciling = false } = {}) {
   render({ preserveActions: reconciling, orderRejected: rejectedOrder.batch >= acceptedOrderBatch });
 }
 
-async function load({ reconciling = false, preserveList = false } = {}) {
+async function load({ reconciling = false } = {}) {
   if (holds.size || saving) return;
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
-  const batch = reconciling ? orderBatch : committedOrderBatch;
-  const pendingOrders = [...orderWrites];
-  preserveList ||= reconcileOrder || reconciliationRequest !== 0 || batch > acceptedOrderBatch;
+  const batch = reconciling ? orderBatch : committedOrder.batch;
+  const preserveList =
+    reconcileOrder ||
+    reconciliationRequest !== 0 ||
+    committedOrder.request > appliedListRequest ||
+    [...orderWrites].some(write => write.committedAt);
   if (reconciling) reconciliationRequest = request;
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
@@ -100,7 +106,7 @@ async function load({ reconciling = false, preserveList = false } = {}) {
     if (request < lastListSuccess) return;
     if (reconciling && request === reconciliationRequest) reconciliationRequest = 0;
     if (reconciling) return;
-    if (loadFailed === false && (preserveList || writingDone || pendingOrders.some(write => write.committed))) return;
+    if (loadFailed === false && (preserveList || writingDone)) return;
     tasks = [];
     loadFailed = true;
     render();
@@ -110,7 +116,7 @@ async function load({ reconciling = false, preserveList = false } = {}) {
 function markOverlappingOrders() {
   reconcileOrder = true;
   for (const write of orderWrites) {
-    if (write.committed) orderWrites.delete(write);
+    if (write.committedAt) orderWrites.delete(write);
   }
 }
 
@@ -326,7 +332,7 @@ function renderList() {
 async function saveOrder(ids) {
   const batch = !orderWrites.size && !reconcileOrder ? ++orderBatch : orderBatch;
   if (orderWrites.size || writingDone) markOverlappingOrders();
-  const write = { committed: false };
+  const write = { committedAt: 0 };
   orderWrites.add(write);
   const epoch = connectionEpoch();
   try {
@@ -336,10 +342,10 @@ async function saveOrder(ids) {
       body: JSON.stringify({ ids }),
     });
     if (!r.ok) throw new Error(String(r.status));
-    write.committed = true;
-    committedOrderBatch = Math.max(committedOrderBatch, batch);
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
+    write.committedAt = listCutoff;
+    committedOrder = { request: listCutoff, batch };
     lastListSuccess = listCutoff;
     const body = r.json().then(view => {
       setOnline(epoch, cutoff);
@@ -355,11 +361,11 @@ async function saveOrder(ids) {
     return true;
   } catch {
     if (!orderWrites.delete(write)) return false;
-    if (write.committed && batch <= acceptedOrderBatch) return true;
+    if (orderCovered(write)) return true;
     // A read started before this rejection cannot replace its recovery read.
     if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
-    else await load({ preserveList: write.committed });
-    if (batch >= Math.max(acceptedOrderBatch, rejectedOrder.batch)) {
+    else await load();
+    if (!orderCovered(write) && batch >= Math.max(acceptedOrderBatch, rejectedOrder.batch)) {
       rejectedOrder = { batch, request: listRequest };
       showMessage(ORDER_REJECTED);
     }
