@@ -386,30 +386,33 @@ test('M3.3 nightly filing writes grouped move history (#124) and respects moves 
   assert.deepEqual([now.find(x => x.id === a.id).listId, now.find(x => x.id === b.id).listId], [inboxId, other.id]);
 });
 
-test('#124 board edits expose safe move history to the nightly filer', async () => {
+test('#124 client move history on new board tasks cannot skip nightly filing', async () => {
   const { rootCanvasId } = (await json('GET', '/api/root')).body;
-  const filing = await todo(rootCanvasId, 'Filing', [{ text: 'Spares', moved: true }], { labels: ['Filing'] });
-  assert.equal(Object.hasOwn(filing.data.tasks[0], 'moved'), false);
-  const added = await json('POST', '/api/tasks', { title: 'Buy a spare bolt' }, TOKEN);
-  const { id, listId } = added.body.task;
-  const readInbox = async () => (await json('GET', '/api/todos')).body.lists.find(l => l.id === listId).tasks;
-  const baseTasks = await readInbox();
-  assert.equal(baseTasks.find(task => task.id === id).moved, null);
+  const claimedMove = { from: 'i_previous_list', at: Date.now(), by: 'api', reason: 'Returned to Inbox' };
+  const filing = await todo(rootCanvasId, 'Filing', [{ text: 'Spares', moved: claimedMove }], { labels: ['Filing'] });
+  const added = await json('POST', '/api/tasks', { title: 'Buy washers' }, TOKEN);
+  const { listId } = added.body.task;
+  const inbox = (await json('GET', '/api/todos')).body.lists.find(l => l.id === listId);
+  const baseTasks = inbox.tasks;
+  assert.equal(baseTasks.find(task => task.id === added.body.task.id).moved, null);
+  const id = 't_spare_bolts';
   const saved = await json('PATCH', '/api/item/' + listId, {
     baseTasks,
-    data: { tasks: baseTasks.map(task => (task.id === id ? { ...task, text: 'Buy spare bolts', moved: true } : task)) },
+    data: { tasks: [...baseTasks, { id, text: 'Buy spare bolts', moved: claimedMove }] },
   });
   assert.equal(saved.status, 200);
   const savedTask = saved.body.data.tasks.find(task => task.id === id);
   assert.equal(savedTask.text, 'Buy spare bolts');
-  assert.equal(Object.hasOwn(savedTask, 'moved'), false);
 
   const focus = await json('GET', '/api/tasks?view=focus&limit=all', undefined, TOKEN);
   const candidate = focus.body.tasks.find(task => task.id === id);
-  assert.deepEqual([candidate.inbox, candidate.moved], [true, null]);
+  assert.equal(candidate.inbox, true);
   const filed = await json('PUT', '/api/tasks/rank', { ranks: [], moves: [{ id, listId: filing.id }] }, TOKEN);
   assert.equal(filed.status, 200);
-  assert.equal(filed.body.moved, 1);
+  assert.deepEqual(
+    { created: filing.data.tasks[0].moved, appended: savedTask.moved, focus: candidate.moved, filed: filed.body.moved },
+    { created: undefined, appended: undefined, focus: null, filed: 1 }
+  );
   const lists = (await json('GET', '/api/todos')).body.lists;
   const moved = lists.find(l => l.id === filing.id).tasks.find(task => task.id === id).moved;
   assert.deepEqual([moved.from, moved.by, moved.reason], [listId, 'ranker', null]);

@@ -104,8 +104,7 @@ function stampStatus(tasks, before, now) {
     delete out.statusReason;
     // An open tab from before the move migration must not save the old keys again.
     for (const key of LEGACY_MOVE_KEYS) delete out[key];
-    const moved = stored ? p.moved : normMove(t.moved);
-    if (moved) out.moved = moved;
+    if (p.moved) out.moved = p.moved;
     else delete out.moved;
     if ('status' in out && normTask(out).status !== p.status) return { ...out, statusAt: now };
     if (!('status' in out) && stored && 'status' in stored) out.status = stored.status;
@@ -197,7 +196,7 @@ function merge(base, server, mine, todo = true) {
       nb = normalize(b);
     const merged = { ...s };
     for (const k of Object.keys(t)) {
-      if (todo && (k === 'done' || k === 'stale' || k === 'moved')) continue;
+      if (todo && (k === 'done' || k === 'stale')) continue;
       if (!same(nt[k], nb[k])) merged[k] = t[k];
     }
     out.push(merged);
