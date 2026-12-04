@@ -259,6 +259,7 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
 _LOG_INLINE = ("text", "hardBreak")
 _LOG_BLOCKS = ("heading", "paragraph")
 _LOG_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:[A-Z]{2,8}|ChST|[+-]\d{2}(?:\d{2})?)", re.ASCII)
+_LOG_DECISION = re.compile(r'(?:Moved ".*" to .+|Left ".*" in the Inbox|Not moved ".*"): .+', re.DOTALL)
 
 
 def _node_text(node: object, allowed: tuple[str, ...]) -> str:
@@ -283,7 +284,7 @@ def _node_text(node: object, allowed: tuple[str, ...]) -> str:
 
 
 def log_runs(doc: dict | None) -> list[dict]:
-    """The runs back out of the log's doc: each heading starts a run, the
+    """The runs back out of the log's doc: each timestamp heading starts a run, the
     paragraphs under it are its lines. The doc is the only copy (no separate runs)."""
     if (not isinstance(doc, dict) or doc.get("type") != "doc" or "text" in doc
             or not isinstance(doc.get("content"), list) or not doc["content"]):
@@ -292,12 +293,15 @@ def log_runs(doc: dict | None) -> list[dict]:
     for node in doc["content"]:
         text = _node_text(node, _LOG_BLOCKS)
         if node["type"] == "heading":
+            if not _LOG_STAMP.fullmatch(text.strip()):
+                raise ValueError("invalid Filing log history with a non-timestamp heading")
             runs.append({"at": text, "lines": []})
         elif not runs:
             if text.strip():
                 raise ValueError("invalid Filing log history without run headings")
         else:
-            if any(_LOG_STAMP.fullmatch(line.strip()) for line in text.split("\n")):
+            if (any(_LOG_STAMP.fullmatch(line.strip()) for line in text.split("\n"))
+                    and not _LOG_DECISION.fullmatch(text)):
                 raise ValueError("invalid Filing log history with a run timestamp outside its heading")
             runs[-1]["lines"].append(text)
     return runs
@@ -343,8 +347,7 @@ def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) 
             raise ValueError("invalid Filing log history without run headings")
         data = log_card([entry, *runs][:LOG_RUNS])
         if card:
-            base = {key: stored[key] for key in ("doc", "text") if key in stored}
-            client.update_item(card["id"], data, base)
+            client.update_item(card["id"], data, card.get("filingLogRevision"))
         else:
             client.add_filing_card(logs, "document", data, items)
     except (TaskAPIError, ValueError, RecursionError) as e:

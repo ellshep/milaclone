@@ -11,7 +11,6 @@
 // an edit made from a stale copy, and the extra fields below are passed through.
 
 const crypto = require('crypto');
-const { isDeepStrictEqual } = require('node:util');
 const express = require('express');
 const { db, stmt, id, rootCanvasId, rowToItem, saveItem, breadcrumb, inboxCard, INBOX_KEY } = require('./db');
 const { STATUSES, normTask, isBlank, isOpen, newTask, moveTask, setStatus, applyRanks } = require('./tasklist');
@@ -65,7 +64,8 @@ const oldestLogs = db.prepare(`
     AND i.trashedBy IS NULL AND c.trashedBy IS NULL ORDER BY i.createdAt, i.id LIMIT 1
 `);
 
-function filingLogTarget(root = rootCanvasId(), board = stmt.getCanvas.get(filingBoardId() ?? null)) {
+function filingLogTarget(root = rootCanvasId()) {
+  const board = stmt.getCanvas.get(filingBoardId() ?? null);
   if (
     board &&
     (!board.agentAccess ||
@@ -97,14 +97,15 @@ function canCreateFilingLog() {
   return !filingLogSource(rootCanvasId(), filingLogId());
 }
 
-function canAppendFilingLog(item, base) {
+function filingLogRevision(data) {
+  const { doc, text } = data ?? {};
+  return crypto.createHash('sha256').update(JSON.stringify({ doc, text })).digest('hex');
+}
+
+function canAppendFilingLog(item, revision) {
   if (item.id !== filingLogId() || item.canvasId !== filingLogTarget().id) return false;
   const canonical = stmt.getItem.get(item.id);
-  if (!canonical || canonical.canvasId !== item.canvasId || !base || typeof base !== 'object' || Array.isArray(base)) {
-    return false;
-  }
-  const { doc, text } = rowToItem(canonical).data;
-  return isDeepStrictEqual(base.doc, doc) && isDeepStrictEqual(base.text, text);
+  return canonical?.canvasId === item.canvasId && revision === filingLogRevision(rowToItem(canonical).data);
 }
 
 function recordFilingLog(canvasId, itemId, dedicated) {
@@ -114,12 +115,10 @@ function recordFilingLog(canvasId, itemId, dedicated) {
 }
 
 function filingLogState(root) {
-  const board = stmt.getCanvas.get(filingBoardId() ?? null);
   const item = filingLogSource(root, filingLogId());
   return {
     rootCanvasId: root,
-    filingLogTarget: filingLogTarget(root, board ?? null).id,
-    filingLogDestination: board ? { id: board.id } : null,
+    filingLogTarget: filingLogTarget(root).id,
     filingLog: item?.trashedBy === null ? { id: item.id, canvasId: item.canvasId } : null,
     filingLogInTrash: item != null && item.trashedBy !== null,
   };
@@ -414,6 +413,8 @@ router.patch(
 module.exports = router;
 module.exports.taskAuth = auth;
 module.exports.filingLog = {
+  filingLogId,
+  filingLogRevision,
   filingLogState,
   filingLogTarget,
   canAppendFilingLog,

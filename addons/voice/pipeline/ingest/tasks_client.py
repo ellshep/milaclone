@@ -96,8 +96,9 @@ class TasksClient:
             raise TaskAPIError(f"incompatible filing log response: {path}")
         return response
 
-    def _filing_items(self, canvas_id: str) -> list[dict]:
-        items = self._filing_object("GET", f"/api/canvas/{canvas_id}").get("items")
+    def _filing_items(self, canvas_id: str, *, revision: bool = False) -> list[dict]:
+        params = {"filingLog": "true"} if revision else None
+        items = self._filing_object("GET", f"/api/canvas/{canvas_id}", params=params).get("items")
         if not isinstance(items, list):
             raise TaskAPIError("incompatible filing log response: canvas items")
         for item in items:
@@ -116,7 +117,7 @@ class TasksClient:
             return card
 
         root = self._filing_object("GET", "/api/root", params={"filingLog": "true"})
-        if not ({"filingLogTarget", "filingLog", "filingLogDestination"} <= root.keys()
+        if not ({"filingLogTarget", "filingLog"} <= root.keys()
                 and isinstance(root.get("filingLogInTrash"), bool)):
             raise TaskAPIError("incompatible filing log response: missing state")
         if root["filingLogInTrash"]:
@@ -124,20 +125,12 @@ class TasksClient:
         home = _filing_id(root.get("rootCanvasId"), "Home canvas ID")
         logs = _filing_id(root["filingLogTarget"], "target canvas ID", nullable=True)
         log = root["filingLog"]
-        selected = root["filingLogDestination"]
-        source = log_id = selected_id = None
-        if selected is not None:
-            if not isinstance(selected, dict):
-                raise TaskAPIError("incompatible filing log response: destination")
-            selected_id = _filing_id(selected.get("id"), "destination canvas ID")
+        source = log_id = None
         if log is not None:
             if not isinstance(log, dict) or "canvasId" not in log:
                 raise TaskAPIError("incompatible filing log response: filing document")
             log_id = _filing_id(log.get("id"), "filing document ID")
             source = _filing_id(log["canvasId"], "source canvas ID")
-        if source and source not in (home, selected_id, logs):
-            raise TaskAPIError("canonical filing log is on an unrelated board")
-
         move_id = log_id if source and source != logs else None
         if logs is None:
             home_items = self._filing_items(home)
@@ -146,10 +139,10 @@ class TasksClient:
             logs = _filing_id(data.get("childCanvasId") if isinstance(data, dict) else None, "created Logs canvas ID")
             if move_id is None:
                 return None, logs, []
-            items = self._filing_items(logs)
+            items = self._filing_items(logs, revision=True)
             return canonical(items, move_id), logs, items
 
-        items = self._filing_items(logs)
+        items = self._filing_items(logs, revision=source == logs)
         if move_id:
             card = self._filing_object("POST", f"/api/item/{move_id}/move",
                                        json={"canvasId": logs, "filingLog": True, **self._card_position(items)})
@@ -161,9 +154,10 @@ class TasksClient:
             card = None
         return card, logs, items
 
-    def update_item(self, item_id: str, data: dict, base: dict) -> dict:
+    def update_item(self, item_id: str, data: dict, revision: str | None) -> dict:
+        revision = _filing_id(revision, "document revision")
         return self._filing_object("PATCH", f"/api/item/{item_id}",
-                                   json={"data": data, "filingLog": True, "filingLogBase": base})
+                                   json={"data": data, "filingLog": True, "filingLogRevision": revision})
 
     @staticmethod
     def _card_position(items: list[dict]) -> dict:

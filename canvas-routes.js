@@ -23,6 +23,8 @@ const { copyItemDeep, moveItemDeep } = require('./copymove');
 const {
   taskAuth,
   filingLog: {
+    filingLogId,
+    filingLogRevision,
     filingLogState,
     filingLogTarget,
     canAppendFilingLog,
@@ -64,8 +66,10 @@ const randomBoardIcon = () => BOARD_ICONS[Math.floor(Math.random() * BOARD_ICONS
 const router = express.Router();
 const filingLogUnavailable = res => res.status(503).json({ error: 'filing log is unavailable' });
 const filingLogAuth = (req, res, next) => {
-  if (req.body?.filingLog !== true) return next();
-  return canAppendFilingLog ? taskAuth(req, res, next) : filingLogUnavailable(res);
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  const requested = read ? req.query.filingLog === 'true' : req.body?.filingLog === true;
+  if (!requested) return next();
+  return filingLogRevision ? taskAuth(req, res, next) : filingLogUnavailable(res);
 };
 
 // A card may only sit inside a live column on its own canvas, and columns
@@ -120,17 +124,17 @@ function childFields(it) {
 }
 const canvasOut = c => Object.assign({}, c, { agentAccess: !!c.agentAccess });
 
-router.get('/api/root', (req, res) => {
+router.get('/api/root', filingLogAuth, (req, res) => {
   const root = rootCanvasId();
-  if (req.query.filingLog !== 'true') return res.json({ rootCanvasId: root });
-  if (!canAppendFilingLog) return filingLogUnavailable(res);
-  taskAuth(req, res, () => res.json(filingLogState(root)));
+  res.json(req.query.filingLog === 'true' ? filingLogState(root) : { rootCanvasId: root });
 });
 
-router.get('/api/canvas/:id', (req, res) => {
+router.get('/api/canvas/:id', filingLogAuth, (req, res) => {
   const canvas = stmt.getCanvas.get(req.params.id);
   if (!canvas) return res.status(404).json({ error: 'not found' });
+  const logId = req.query.filingLog === 'true' ? filingLogId() : undefined;
   const items = itemsForCanvas(canvas.id).map(it => {
+    if (it.id === logId && it.type === 'document') return { ...it, filingLogRevision: filingLogRevision(it.data) };
     if (it.type === 'board' && it.data && it.data.childCanvasId) return Object.assign({}, it, childFields(it));
     // A shortcut shows its target board, or null once that board is trashed.
     if (it.type === 'shortcut') {
@@ -305,7 +309,7 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
   }
 
   const saved = db.transaction(() => {
-    if (filingLog && !canAppendFilingLog(it, b.filingLogBase)) return false;
+    if (filingLog && !canAppendFilingLog(it, b.filingLogRevision)) return false;
     if (childCanvas) {
       if (b.color !== undefined) childCanvas.color = b.color;
       if (title != null) childCanvas.title = String(title).slice(0, 200);
@@ -388,7 +392,8 @@ router.post('/api/item/:id/move', filingLogAuth, (req, res) => {
   })();
   if (ok === null) return res.status(409).json({ error: 'filing log cannot be moved' });
   if (!ok) return res.status(400).json({ error: 'cannot move a board inside itself' });
-  res.json(rowToItem(stmt.getItem.get(itemId)));
+  const item = rowToItem(stmt.getItem.get(itemId));
+  res.json(filingLog ? { ...item, filingLogRevision: filingLogRevision(item.data) } : item);
 });
 
 // Copy or move several cards in one transaction: { canvasId, items: [{ id, x, y }] }.

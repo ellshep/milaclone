@@ -46,6 +46,7 @@ const patch = (route, data, bearer) => call('PATCH', route, data, bearer);
 const itemPath = item => `/api/item/${item.id}`;
 const childPath = board => `/api/canvas/${board.data.childCanvasId}`;
 const state = () => call('GET', '/api/root?filingLog=true', undefined, token);
+const filingCanvas = board => call('GET', `${childPath(board)}?filingLog=true`, undefined, token);
 
 test('canvas routes serve ordinary requests with an older task router', async () => {
   const taskPath = require.resolve('../tasks-api');
@@ -111,7 +112,6 @@ test('filing log creation grants access only to a new empty canvas', async () =>
   const created = await post('/api/item', request, token);
   assert.equal(created.status, 200);
   assert.equal(created.body._filingLogDestination, undefined);
-  assert.equal((await state()).body.filingLogDestination.id, created.body.data.childCanvasId);
   const view = (await get(childPath(created.body))).body;
   assert.equal(view.canvas.agentAccess, true);
   assert.deepEqual(view.items, []);
@@ -134,9 +134,7 @@ test('ordinary edits leave the selected Logs board and its owner block intact', 
   assert.equal(items.find(item => item.id === board.id)._filingLogDestination, undefined);
   assert.equal(items.find(item => item.id === copy.id)._filingLogDestination, undefined);
   assert.deepEqual((await get('/api/root')).body, { rootCanvasId: home });
-  assert.deepEqual((await state()).body.filingLogDestination, {
-    id: board.data.childCanvasId,
-  });
+  assert.equal((await state()).body.filingLogTarget, board.data.childCanvasId);
   assert.equal((await get(childPath(board))).body.canvas.agentAccess, false);
   assert.equal((await get(childPath(copy))).body.canvas.agentAccess, false);
   await call('DELETE', itemPath(copy));
@@ -160,7 +158,6 @@ test('stale Logs board choices conflict at the server', async () => {
   const document = { type: 'document', canvasId: newer.data.childCanvasId, data: {} };
   await patch(childPath(older), { title: 'Logs', agentAccess: true });
   assert.equal((await post('/api/item', { ...document, filingLog: true }, token)).status, 409);
-  assert.equal((await state()).body.filingLogDestination, null);
   assert.equal((await get(`/api/canvas/${home}`)).body.items.length, 2);
   await call('DELETE', itemPath(older));
   await call('DELETE', itemPath(newer));
@@ -186,7 +183,6 @@ test('the same filing log resumes after restore and can be replaced only after p
   assert.deepEqual((await state()).body, {
     rootCanvasId: home,
     filingLogTarget: null,
-    filingLogDestination: null,
     filingLog: null,
     filingLogInTrash: true,
   });
@@ -219,14 +215,17 @@ test('the same filing log resumes after restore and can be replaced only after p
   assert.equal((await state()).body.filingLog.id, log.id);
   assert.equal((await post(movePath, { canvasId: home })).status, 200);
   assert.deepEqual((await state()).body.filingLog, { id: log.id, canvasId: home });
-  assert.equal((await post(movePath, move, token)).body.data.text, 'Original history');
+  const moved = (await post(movePath, move, token)).body;
+  assert.equal(moved.data.text, 'Original history');
+  assert.match(moved.filingLogRevision, /^[a-f0-9]{64}$/);
+  assert.equal((await get(`${childPath(board)}?filingLog=true`)).status, 401);
 
   const other = (await post('/api/item', { canvasId: home, type: 'board', data: { title: 'Logs' } })).body;
   await patch(childPath(other), { agentAccess: true });
   await patch(childPath(board), { title: 'Archive' });
   const nextMove = { ...move, canvasId: other.data.childCanvasId };
   assert.equal((await state()).body.filingLogTarget, nextMove.canvasId);
-  const append = { filingLog: true, filingLogBase: original, data: { text: 'Updated history' } };
+  const append = { filingLog: true, filingLogRevision: moved.filingLogRevision, data: { text: 'Updated history' } };
   assert.equal((await patch(itemPath(log), append, token)).status, 409);
   await patch(childPath(board), { agentAccess: false });
   for (const changed of [{ text: 'Edited history' }, { doc: { type: 'doc', content: [{ type: 'paragraph' }] } }]) {
@@ -234,12 +233,14 @@ test('the same filing log resumes after restore and can be replaced only after p
     assert.equal((await patch(itemPath(log), append, token)).status, 409);
     const stored = (await get(childPath(board))).body.items.find(item => item.id === log.id);
     assert.deepEqual(stored.data, { ...original, ...changed, filingLog: true });
+    assert.equal(stored.filingLogRevision, undefined);
+    const snapshot = (await filingCanvas(board)).body.items.find(item => item.id === log.id);
+    assert.notEqual(snapshot.filingLogRevision, moved.filingLogRevision);
     await patch(itemPath(log), { data: original });
   }
   assert.equal((await patch(itemPath(log), append, token)).body.data.text, 'Updated history');
   assert.equal((await post(movePath, nextMove, token)).status, 409);
   assert.deepEqual((await state()).body.filingLog, { id: log.id, canvasId });
-  assert.equal((await state()).body.filingLogDestination.id, canvasId);
 
   assert.equal((await call('DELETE', itemPath(log))).status, 200);
   const trashedCanonical = (await state()).body;
@@ -263,12 +264,13 @@ test('the same filing log resumes after restore and can be replaced only after p
 
   const newMovePath = `${itemPath(newLog.body)}/move`;
   await post(newMovePath, { canvasId: other.data.childCanvasId });
+  assert.equal((await post(newMovePath, move, token)).status, 409);
   assert.equal((await patch(itemPath(newLog.body), append, token)).status, 409);
   await patch(childPath(board), { agentAccess: true });
   assert.equal((await post(newMovePath, nextMove, token)).status, 409);
-  assert.equal((await state()).body.filingLogDestination.id, canvasId);
-  assert.equal((await patch(itemPath(newLog.body), append, token)).body.data.text, 'Updated history');
-  assert.equal((await state()).body.filingLogDestination.id, nextMove.canvasId);
+  const snapshot = (await filingCanvas(other)).body.items.find(item => item.id === newLog.body.id);
+  const revised = { ...append, filingLogRevision: snapshot.filingLogRevision };
+  assert.equal((await patch(itemPath(newLog.body), revised, token)).body.data.text, 'Updated history');
 
   await patch(childPath(other), { title: 'Archive' });
   const created = await post(
@@ -290,5 +292,5 @@ test('the same filing log resumes after restore and can be replaced only after p
   await patch(childPath(other), { title: 'Logs' });
   assert.equal((await state()).body.filingLogTarget, nextMove.canvasId);
   assert.equal((await post(newMovePath, nextMove, token)).body.id, newLog.body.id);
-  assert.equal((await state()).body.filingLogDestination.id, nextMove.canvasId);
+  assert.equal((await state()).body.filingLog.canvasId, nextMove.canvasId);
 });

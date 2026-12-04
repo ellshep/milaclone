@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from datetime import datetime
 from unittest.mock import Mock
 from zoneinfo import ZoneInfo
@@ -50,7 +51,7 @@ class FakeClient:
     def filing_log(self):
         return self.log, "c_logs", [self.log] if self.log else []
 
-    def update_item(self, item_id, data, base):
+    def update_item(self, item_id, data, revision):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
         self.log["data"].update(data)
@@ -299,17 +300,15 @@ def test_no_filing_lists_is_logged(monkeypatch):
     assert rank.log_runs(client.log["data"]["doc"])[0]["lines"] == ["No list is labelled Filing."]
 
 
-def test_a_blanked_heading_never_becomes_an_empty_text_node(monkeypatch):
+def test_a_blanked_heading_prevents_rewriting_history(monkeypatch, capsys):
     client = FakeClient([task("seeds", "rest", inbox=True)], lists=LISTS)
     files(monkeypatch, ("Garden", "Garden shopping"))
     assert rank.run(FAKE, client, "one-tier") == 0
     client.log["data"]["doc"]["content"][0]["content"] = []  # the owner clears the run's heading
+    original = deepcopy(client.log["data"])
     assert rank.run(FAKE, client, "one-tier") == 0
-    doc = client.log["data"]["doc"]["content"]
-    texts = [c for n in doc for c in n.get("content", [])]
-    assert texts and all(c["text"] for c in texts)
-    assert [r["lines"] for r in rank.log_runs(client.log["data"]["doc"])] == [
-        ['Moved "Seeds" to Garden: Garden shopping']] * 2
+    assert client.log["data"] == original
+    assert "rank.log_failed" in capsys.readouterr().out
 
 
 def test_dry_run_prints_the_log_entry_and_writes_no_log(monkeypatch, capsys):
