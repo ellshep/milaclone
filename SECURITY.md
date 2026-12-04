@@ -17,7 +17,7 @@ Only the latest `main` is supported. There are no release branches.
 Knowing what milaclone does and doesn't protect against saves everyone time:
 
 - **The board has no login.** It is built to run on a private network you trust, such as a Tailscale tailnet, and the Docker setup binds it to loopback only. Exposing the board to the public internet is unsupported. "Anyone who can reach the board can edit it" is expected behaviour, not a vulnerability.
-- **The task API** (`/api/tasks`) is the one authenticated surface. It requires `Authorization: Bearer $TASK_API_TOKEN` and is switched off (503) when no token is set.
+- **Machine requests to the core app** include token-authenticated task and Filing log operations. See the [task API reference](docs/task-api.md#setup).
 - **Uploads** are served with `nosniff` and, for anything that isn't an inert inline type, `Content-Disposition: attachment`, so uploaded HTML or SVG can't run on the app's origin. A way around that is in scope.
 - **The server never fetches URLs** from cards. Video and music embeds are built from the URL in the browser.
 - **Optional add-ons** (`addons/`) are off by default. Each add-on's README says what it sends to third parties.

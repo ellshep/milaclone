@@ -1,10 +1,8 @@
 # Task API
 
 An HTTP API for adding and updating to-do tasks without opening the app. It is
-meant for machine clients: shortcuts, scripts, and the optional voice add-on
-(`addons/voice/`). The board UI itself still has no login (see the note in the
-README); this API needs a bearer token because it is the one surface built to
-be called by other programs.
+meant for machine clients such as shortcuts, scripts, and the optional voice
+add-on (`addons/voice/`). Machine requests covered here use a bearer token.
 
 ## Where tasks live
 
@@ -29,7 +27,7 @@ open by accident. Outside Docker, export it before `npm start`.
 
 | Variable         | Default         | Purpose                                                     |
 | ---------------- | --------------- | ----------------------------------------------------------- |
-| `TASK_API_TOKEN` | unset (API off) | Bearer token every `/api/tasks` request must send           |
+| `TASK_API_TOKEN` | unset (API off) | Bearer token for task API and Filing log requests           |
 | `TASK_TZ`        | `UTC`           | Time zone that turns an ISO datetime into a task's due date |
 
 Every request sends `Authorization: Bearer <token>`. A missing or wrong token
@@ -178,6 +176,26 @@ curl -sS -X PATCH https://mila.your-tailnet.ts.net/api/tasks/t_abc123 \
   -H 'Content-Type: application/json' \
   -d '{"done":true}'
 ```
+
+## Filing log requests
+
+The ranker uses a token-authenticated mode of the board routes for the
+[Filing log](../addons/voice/docs/voice-capture.md#filing-log). It sends
+`?filingLog=true` on reads and top-level `"filingLog": true` on writes.
+Ordinary board UI requests use the regular mode without a token.
+
+- `GET /api/root` adds `filingLog` (the original's `{ id, canvasId }` when live),
+  `filingLogInTrash` (a boolean), and `filingLogTarget` (the destination canvas
+  ID when selected). An absent live log or destination is `null`.
+- `POST /api/item` creates a Logs board or its log document. Creating the
+  board can move the original document in the same transaction when the
+  request supplies its ID as `filingLogItemId`.
+- `POST /api/item/:id/move` moves the original to the selected board.
+- `PATCH /api/item/:id` appends by saving `data.doc` and `data.text` with the
+  opaque `filingLogRevision` returned on the document by `GET /api/canvas/:id`
+  or by the move response. The server checks the revision in the save
+  transaction. Transactional conflicts, including a stale revision or a changed
+  destination, return `409`.
 
 ## Task fields
 

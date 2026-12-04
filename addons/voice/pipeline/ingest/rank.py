@@ -7,9 +7,8 @@ The app's fixed order (focus.js) stays in charge: overdue, due-today and
 hand-placed tasks are never sent or touched. The model scores the rest within
 their tier (soon, starred, rest), gives a one-line reason and may move a few a
 tier (RANK_NUDGE: off, one-tier = at most 3 a night, free = no cap). It reads
-the Home note headed "Focus priorities" too. Everything goes in one
-PUT /api/tasks/rank, written only when every step worked, so any failure
-leaves the fixed order as it was. There is no stale rule yet (N22).
+the Home note headed "Focus priorities" too. Ranking and task moves commit
+together in one PUT /api/tasks/rank. There is no stale rule yet (N22).
 
 Nightly filing (M3.3): Inbox tasks among those sent may be filed into the one
 list labelled Filing that clearly fits, at most FILE_CAP a night, with a reason.
@@ -17,9 +16,8 @@ The moves ride in the same PUT (movedBy "ranker"). Only tasks sent for ranking
 are considered, so overdue, due-today and hand-placed Inbox tasks never are,
 and at most FILE_CANDIDATES of them. A task whose last move was anyone's but the
 ranker's (sent back to the Inbox through the API, an agent or the owner) is
-never filed again. Each run then writes the "Filing log" document card in Home's
-Logs board through the board's HTTP API: the run's time and, for every Inbox task it
-considered, moved where or left, and why. Newest run first, the last LOG_RUNS kept.
+never filed again. The subsequent Filing log write is best effort. See
+addons/voice/docs/voice-capture.md for the owner's Filing log guide.
 """
 
 from __future__ import annotations
@@ -344,8 +342,7 @@ def stamp(tz: str) -> str:
 
 
 def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) -> None:
-    """Adds `entry` on top of the marked Filing log in Logs, keeping the last
-    LOG_RUNS. If logging fails, report the moves that landed without a log entry."""
+    """Append to the selected log and report committed moves if logging fails."""
     try:
         card, logs, items = client.filing_log()
         stored = card.get("data") if card else None

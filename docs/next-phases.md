@@ -106,22 +106,11 @@ with every add-on off. A box is ticked when its acceptance test lands.
 - [x] **M3.3 Nightly.** The ranking pass may move Inbox tasks into exactly one
       clearly fitting Filing list, with a reason. No Filed mode on the focus
       page (`docs/focus-redesign.md` R26).
-  - Each run writes a filing log the owner and the Home orchestrator (W4) can
-    read: the run's time, and for every Inbox task it considered, the decision
-    (moved to which list, or left in the Inbox) and the reason. It is board
-    content, written through the board's HTTP API: a document card titled
-    "Filing log" in Logs on Home, newest run first, the last 30 runs kept.
-    The ranker moves the original card and its history to the oldest Logs board
-    by default. If that board blocks agents, the ranker leaves it untouched and
-    uses a separate Logs board with agent access, creating one as needed and
-    reusing it while it stays a Logs board on Home. If the currently selected
-    board blocks agents, the ranker keeps writing there even after a rename or
-    a move off Home.
+  - See the [Filing log guide](../addons/voice/docs/voice-capture.md#filing-log).
   - Undo is "Back to Inbox" in the focus page's row menu (F4.3); until that
     ships, the owner drags the task back.
-  - Acceptance: a run that moves one task and leaves one writes both to the
-    log with their reasons; a second run adds an entry above the first; the
-    31st run drops the oldest.
+  - Acceptance coverage is in [the ranking tests](../addons/voice/pipeline/tests/test_rank.py)
+    and [the Filing log API tests](../test/filing-log.api.test.js).
 
 ## M4 · Pebble watch app
 

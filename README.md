@@ -135,8 +135,7 @@ details are in [docs/self-hosting.md](docs/self-hosting.md#access-over-tailscale
 > listens on `127.0.0.1` only, so the Wi-Fi steps above apply to `npm start`.
 > With Docker, use Tailscale instead.
 >
-> The one exception is the [task API](docs/task-api.md) (`/api/tasks`), which
-> needs a bearer token because it is built for other programs to call.
+> For authenticated machine requests, see the [task API reference](docs/task-api.md).
 
 ## Add tasks from outside the app
 
