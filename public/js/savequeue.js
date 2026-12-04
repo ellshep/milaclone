@@ -27,8 +27,9 @@ import { retryDelay } from './api.js';
 // the saved item, `null` (failed, worth retrying) or `false` (rejected).
 
 const clone = v => JSON.parse(JSON.stringify(v));
-// These fields belong to the server and do not change the displayed task.
-const taskMetadata = ['statusAt', 'statusReason', 'moved'];
+// Server-owned fields don't affect the display. Include the retired move keys
+// so a reply can drop them from a task loaded from the offline cache.
+const taskMetadata = ['statusAt', 'statusReason', 'moved', 'movedFrom', 'movedAt', 'movedBy', 'moveReason'];
 const taskFields = task =>
   Object.keys(task)
     .filter(key => !taskMetadata.includes(key))
