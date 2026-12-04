@@ -19,7 +19,7 @@
 // mode drag and Reset).
 
 const { db, stmt, rowToItem, saveItem, breadcrumb, INBOX_KEY } = require('./db');
-const { isBlank, isDone, isOpen, setStatus } = require('./tasklist');
+const { isBlank, isDone, normTask, setStatus } = require('./tasklist');
 
 const SOON_DAYS = 3;
 const TIERS = ['soon', 'starred', 'rest'];
@@ -49,7 +49,8 @@ function orderTasks(entries, today) {
   const t0 = dayNum(today);
   const rows = [];
   for (const { task, card, board } of entries) {
-    if (!isOpen(task) || isBlank(task)) continue;
+    const { status, moved } = normTask(task);
+    if (status !== 'open' || isBlank(task)) continue;
     const dueIn = typeof task.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(task.due) ? dayNum(task.due) - t0 : null;
     let tier;
     if (dueIn !== null && dueIn < 0) tier = 'overdue';
@@ -63,8 +64,9 @@ function orderTasks(entries, today) {
     const listTitle = card.data.title || 'To-do';
     rows.push(
       Object.assign({}, task, {
-        status: 'open',
+        status,
         statusAt: task.statusAt ?? null,
+        moved,
         listId: card.id,
         listTitle,
         boardTitle: board || null,
@@ -126,10 +128,7 @@ function focusView({ limit = 3, now = new Date() } = {}) {
   }
   const { tasks, counts } = orderTasks(entries, today);
   const inbox = stmt.getMeta.get(INBOX_KEY)?.value; // the ranker files only Inbox tasks (M3.3)
-  for (const t of tasks) {
-    if (t.listId === inbox) t.inbox = true;
-    t.moved ??= null;
-  }
+  for (const t of tasks) if (t.listId === inbox) t.inbox = true;
   return { today, tasks: tasks.slice(0, limit), counts };
 }
 

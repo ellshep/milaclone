@@ -22,13 +22,21 @@ const DEFAULTS = {
   noteStyle: {},
   createdAt: null,
   indent: 0,
-  moved: null,
 };
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 // A task is open, done or stale (set aside by the stale rule), never two at once.
 const STATUSES = ['open', 'done', 'stale'];
+
+function normMove(move) {
+  if (!isObj(move)) return null;
+  const from = typeof move.from === 'string' && move.from ? move.from : null;
+  const at = Number.isFinite(move.at) ? move.at : null;
+  const by = typeof move.by === 'string' && move.by ? move.by : null;
+  const reason = typeof move.reason === 'string' ? move.reason : null;
+  return from !== null || at !== null || by !== null || reason !== null ? { from, at, by, reason } : null;
+}
 
 function normFields(src) {
   return {
@@ -41,7 +49,6 @@ function normFields(src) {
     noteStyle: isObj(src.noteStyle) ? src.noteStyle : DEFAULTS.noteStyle,
     createdAt: src.createdAt || null,
     indent: Number.isInteger(src.indent) ? src.indent : DEFAULTS.indent,
-    moved: isObj(src.moved) ? src.moved : DEFAULTS.moved,
   };
 }
 
@@ -54,6 +61,7 @@ function normTask(t) {
     status: STATUSES.includes(src.status) ? src.status : DEFAULTS.status,
     statusAt: Number.isFinite(src.statusAt) ? src.statusAt : null,
     statusReason: typeof src.statusReason === 'string' ? src.statusReason : null,
+    moved: normMove(src.moved),
   };
 }
 
@@ -73,9 +81,10 @@ const LEGACY_MOVE_KEYS = ['movedFrom', 'movedAt', 'movedBy', 'moveReason'];
 // from an old Quick notes save; those aren't a move.
 function upgradeTaskMove(t) {
   if (!isObj(t) || !LEGACY_MOVE_KEYS.some(k => Object.hasOwn(t, k))) return t;
-  const { movedFrom: from = null, movedAt: at = null, movedBy: by = null, moveReason: reason = null, ...rest } = t;
-  if (!Object.hasOwn(rest, 'moved'))
-    rest.moved = [from, at, by, reason].some(v => v !== null) ? { from, at, by, reason } : null;
+  const { movedFrom: from, movedAt: at, movedBy: by, moveReason: reason, ...rest } = t;
+  const legacy = normMove({ from, at, by, reason });
+  const grouped = normMove(rest.moved);
+  rest.moved = !grouped || (legacy?.at ?? -Infinity) > (grouped.at ?? -Infinity) ? legacy : grouped;
   return rest;
 }
 
@@ -95,6 +104,9 @@ function stampStatus(tasks, before, now) {
     delete out.statusReason;
     // An open tab from before the move migration must not save the old keys again.
     for (const key of LEGACY_MOVE_KEYS) delete out[key];
+    const moved = stored ? p.moved : normMove(t.moved);
+    if (moved) out.moved = moved;
+    else delete out.moved;
     if ('status' in out && normTask(out).status !== p.status) return { ...out, statusAt: now };
     if (!('status' in out) && stored && 'status' in stored) out.status = stored.status;
     if (p.statusAt !== null || stored?.statusAt === null || p.status === 'done') out.statusAt = p.statusAt;
@@ -185,7 +197,7 @@ function merge(base, server, mine, todo = true) {
       nb = normalize(b);
     const merged = { ...s };
     for (const k of Object.keys(t)) {
-      if (todo && (k === 'done' || k === 'stale')) continue;
+      if (todo && (k === 'done' || k === 'stale' || k === 'moved')) continue;
       if (!same(nt[k], nb[k])) merged[k] = t[k];
     }
     out.push(merged);
@@ -223,6 +235,7 @@ function applyRanks(tasks, ranks, now) {
 
 module.exports = {
   STATUSES,
+  normMove,
   normTask,
   isOpen,
   isDone,
