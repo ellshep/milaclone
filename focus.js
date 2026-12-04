@@ -126,7 +126,10 @@ function focusView({ limit = 3, now = new Date() } = {}) {
   }
   const { tasks, counts } = orderTasks(entries, today);
   const inbox = stmt.getMeta.get(INBOX_KEY)?.value; // the ranker files only Inbox tasks (M3.3)
-  for (const t of tasks) if (t.listId === inbox) t.inbox = true;
+  for (const t of tasks) {
+    if (t.listId === inbox) t.inbox = true;
+    t.moved ??= null;
+  }
   return { today, tasks: tasks.slice(0, limit), counts };
 }
 
