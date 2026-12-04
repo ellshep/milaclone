@@ -87,6 +87,20 @@ describe('save queue', () => {
     expect(sent[1].body.baseTasks).toEqual([{ id: 't1', text: 'Oat milk' }]);
   });
 
+  it('#124 leaves move history out of both task arrays on save without changing local tasks', async () => {
+    const { q, sent } = setup();
+    const parcel = { id: 'parcel', text: 'Post the parcel', status: 'open' };
+    const moved = { from: 'i_inbox', at: Date.parse('2026-11-20T09:30:00Z'), by: 'api', reason: null };
+    const edited = { ...parcel, status: 'done', moved };
+    q.track('a', [{ ...parcel, moved }]);
+    q.edit('a', { tasks: [edited] });
+    await q.flush('a', { keepalive: true });
+    expect(sent).toEqual([
+      { id: 'a', body: { data: { tasks: [{ ...parcel, status: 'done' }] }, baseTasks: [parcel] }, keepalive: true },
+    ]);
+    expect(edited.moved).toEqual(moved);
+  });
+
   it('a non-task edit carries no base', async () => {
     const { q, sent } = setup();
     q.track('a', [{ id: 't1' }]);
