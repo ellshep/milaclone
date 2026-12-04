@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -263,6 +264,7 @@ _LOG_CHILDREN = {
     "bulletList": ("listItem",), "orderedList": ("listItem",), "taskList": ("taskItem",),
 }
 _LOG_CONTAINERS = ("blockquote", "listItem", "taskItem", "bulletList", "orderedList", "taskList")
+_LOG_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:[A-Z]{2,8}|ChST|[+-]\d{2}(?:\d{2})?)", re.ASCII)
 
 
 def _node_text(node: object, allowed: tuple[str, ...]) -> str:
@@ -299,6 +301,8 @@ def log_runs(doc: dict | None) -> list[dict]:
         elif not runs and (text.strip() or node["type"] != "paragraph"):
             raise ValueError("invalid Filing log history without run headings")
         elif node["type"] == "paragraph" and runs and text:
+            if _LOG_STAMP.fullmatch(text.strip()):
+                raise ValueError("invalid Filing log history with a run timestamp outside its heading")
             runs[-1]["lines"].append(text)
     return runs
 

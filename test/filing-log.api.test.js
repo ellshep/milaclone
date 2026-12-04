@@ -167,7 +167,7 @@ test('stale Logs board choices conflict at the server', async () => {
   assert.equal((await state()).body.filingLogTarget, newer.data.childCanvasId);
 
   const document = { type: 'document', canvasId: newer.data.childCanvasId, data: { filingLog: true } };
-  const untracked = (await post('/api/item', document)).body;
+  const untracked = (await post('/api/item', { ...document, data: {} })).body;
   await patch(childPath(older), { title: 'Logs', agentAccess: true });
   assert.equal((await patch(childPath(newer), { filingLog: true, filingLogItemId: untracked.id }, token)).status, 400);
   assert.equal((await post('/api/item', { ...document, filingLog: true }, token)).status, 409);
@@ -181,8 +181,10 @@ test('a live canonical log can move and cannot be replaced', async () => {
   const home = (await get('/api/root')).body.rootCanvasId;
   const boardRequest = { canvasId: home, type: 'board', data: { title: 'Logs' }, filingLog: true };
   const logRequest = { canvasId: home, type: 'document', data: { filingLog: true, text: 'Original history' } };
-  const log = (await post('/api/item', logRequest)).body;
-  assert.equal(log.data.filingLog, undefined);
+  assert.equal((await post('/api/item', logRequest, token)).status, 400);
+  assert.equal((await post('/api/item', logRequest)).status, 400);
+  assert.deepEqual((await get(`/api/canvas/${home}`)).body.items, []);
+  const log = (await post('/api/item', { ...logRequest, data: { text: 'Original history' } })).body;
   assert.equal((await patch(itemPath(log), { data: { filingLog: true } })).body.data.filingLog, undefined);
   assert.equal((await post('/api/item', { ...boardRequest, filingLogItemId: log.id }, token)).status, 409);
   saveItem({ ...log, data: { ...log.data, filingLog: true } });
@@ -190,6 +192,7 @@ test('a live canonical log can move and cannot be replaced', async () => {
   await call('DELETE', itemPath(log));
   assert.equal((await state()).body.filingLog, null);
   await post(`${itemPath(log)}/restore`);
+  assert.deepEqual((await state()).body.filingLog, { id: log.id, canvasId: home });
   assert.equal((await post('/api/item', boardRequest, token)).status, 409);
   await call('DELETE', itemPath(log));
   const board = (await post('/api/item', boardRequest, token)).body;
@@ -243,8 +246,8 @@ test('a live canonical log can move and cannot be replaced', async () => {
   );
   await patch(childPath(board), { agentAccess: true });
   assert.equal((await post(newMovePath, nextMove, token)).status, 409);
-  await post(newMovePath, { canvasId: home });
-  assert.equal((await post(newMovePath, nextMove, token)).body.id, newLog.body.id);
+  assert.equal((await state()).body.filingLogDestination.id, canvasId);
+  assert.equal((await patch(itemPath(newLog.body), append, token)).body.data.text, 'Updated history');
   assert.equal((await state()).body.filingLogDestination.id, nextMove.canvasId);
 
   await patch(childPath(other), { title: 'Archive' });

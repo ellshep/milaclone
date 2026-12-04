@@ -53,9 +53,8 @@ const filingBoardKey = 'filingLogCanvasId';
 const filingBoardId = () => stmt.getMeta.get(filingBoardKey)?.value;
 const filingLogId = () => stmt.getMeta.get(filingLogKey)?.value;
 const liveFilingLog = () => stmt.getItem.get(filingLogId() ?? null);
-const filingLogAuth = (req, res, next) => (req.body?.filingLog === true ? auth(req, res, next) : next());
 const legacyFilingLog = db.prepare(`
-  SELECT id FROM items WHERE canvasId = ? AND type = 'document' AND trashedBy IS NULL
+  SELECT id, canvasId FROM items WHERE canvasId = ? AND type = 'document' AND trashedBy IS NULL
     AND json_type(data, '$.filingLog') = 'true' ORDER BY createdAt, id LIMIT 1
 `);
 const oldestLogs = db.prepare(`
@@ -86,6 +85,11 @@ function canCreateFilingLog() {
   return !liveFilingLog() && (!!filingLogId() || !legacyFilingLog.get(rootCanvasId()));
 }
 
+function canAppendFilingLog(item) {
+  const canonical = liveFilingLog();
+  return canonical?.id === item.id && canonical.canvasId === item.canvasId && item.canvasId === filingLogTarget();
+}
+
 function recordFilingLog(canvasId, itemId) {
   stmt.setMeta.run(filingBoardKey, canvasId);
   if (itemId !== undefined) stmt.setMeta.run(filingLogKey, itemId);
@@ -93,8 +97,9 @@ function recordFilingLog(canvasId, itemId) {
 
 function filingLogState(root) {
   const board = stmt.getCanvas.get(filingBoardId() ?? null);
-  const logId = filingLogId();
-  const item = logId && stmt.getItem.get(logId);
+  const trackedId = filingLogId();
+  const item = trackedId ? stmt.getItem.get(trackedId) : legacyFilingLog.get(root);
+  const logId = trackedId ?? item?.id;
   return {
     rootCanvasId: root,
     filingLogTarget: filingLogTarget(root, board ?? null),
@@ -393,11 +398,9 @@ module.exports = router;
 module.exports.taskAuth = auth;
 module.exports.filingLog = {
   filingLogState,
-  filingLogAuth,
   filingLogTarget,
-  liveFilingLog,
+  canAppendFilingLog,
   canCreateFilingLog,
   canMoveFilingLog,
   recordFilingLog,
-  filingBoardId,
 };

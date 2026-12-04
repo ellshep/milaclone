@@ -21,6 +21,7 @@ class BoardAPI:
         self.fail_create = False
         self.documents_created = 0
         self.log_id = None
+        self.legacy_id = None
         self.destination = None
         self.target = None
         self.replies = {}
@@ -53,9 +54,10 @@ class BoardAPI:
                 return httpx.Response(200, json={"tasks": self.tasks})
             case "GET", ["root"]:
                 assert req.url.params["filingLog"] == "true"
+                log_id = self.log_id or self.legacy_id
                 location = next((cid for cid, items in self.items.items()
-                                 if any(it["id"] == self.log_id for it in items)), None)
-                log = {"id": self.log_id, "canvasId": location} if self.log_id else None
+                                 if any(it["id"] == log_id for it in items)), None)
+                log = {"id": log_id, "canvasId": location} if log_id else None
                 destination = {"id": self.destination} if self.destination else None
                 return httpx.Response(200, json={"rootCanvasId": "home", "filingLog": log,
                                                  "filingLogDestination": destination, "filingLogTarget": self.target})
@@ -95,6 +97,7 @@ class BoardAPI:
                 assert body["filingLog"] is True
                 card = next(it for items in self.items.values() for it in items if it["id"] == card_id)
                 card["data"].update(body["data"])
+                self.destination = card["canvasId"]
                 return httpx.Response(200, json=card)
         raise AssertionError(f"Unexpected request: {req.method} {path}")
 
@@ -166,6 +169,7 @@ def test_ranker_moves_marked_log_to_oldest_logs_board_with_history(board_api, mo
     original_copy = deepcopy(copy)
     malformed_unmarked = {"id": "i_other", "type": "document", "data": ["Personal notes"]}
     board_api.items["home"].append(legacy)
+    board_api.legacy_id = legacy["id"]
     board_api.items["older"].extend([personal, copy, malformed_unmarked])
 
     assert board_api.run() == 0
@@ -196,6 +200,7 @@ def test_ranker_moves_marked_log_to_oldest_logs_board_with_history(board_api, mo
     )
     assert not any(method == "POST" and path == "/api/item" for method, path, _ in board_api.calls)
     assert not any(method == "GET" and path == "/api/canvas/newer" for method, path, _ in board_api.calls)
+    assert not any(method == "GET" and path == "/api/canvas/home" for method, path, _ in board_api.calls)
 
 
 def test_blocked_logs_is_left_alone_and_new_destination_is_reused(board_api):
@@ -292,7 +297,7 @@ def test_supported_formatting_preserves_the_existing_run(board_api):
             {"type": "heading", "attrs": {"level": 2}},
             {"type": "paragraph", "content": [
                 {"type": "text", "marks": [{"type": "bold"}], "text": "Previous"},
-                {"type": "hardBreak"}, {"type": "text", "text": "filing"},
+                {"type": "hardBreak"}, {"type": "text", "text": "filing from 2026-11-21 03:00 UTC"},
             ]},
             {"type": "blockquote", "content": [{"type": "paragraph"}]},
         ]},
@@ -304,10 +309,11 @@ def test_supported_formatting_preserves_the_existing_run(board_api):
     assert log["data"]["doc"]["content"][-2:] == [
         {"type": "heading", "attrs": {"level": 2}},
         {"type": "paragraph", "content": [
-            {"type": "text", "text": "Previous"}, {"type": "hardBreak"}, {"type": "text", "text": "filing"},
+            {"type": "text", "text": "Previous"}, {"type": "hardBreak"},
+            {"type": "text", "text": "filing from 2026-11-21 03:00 UTC"},
         ]},
     ]
-    assert log["data"]["text"].endswith("Previous\nfiling")
+    assert log["data"]["text"].endswith("Previous\nfiling from 2026-11-21 03:00 UTC")
 
 
 def test_untracked_marked_copy_in_logs_is_left_alone(board_api):
@@ -321,8 +327,8 @@ def test_untracked_marked_copy_in_logs_is_left_alone(board_api):
     assert new["data"]["text"] == "2026-11-22 03:00 UTC\nNo Inbox tasks to file."
 
 
-@pytest.mark.parametrize("source", ["home", "archive"])
-def test_moved_canonical_log_only_returns_from_home(board_api, capsys, monkeypatch, source):
+@pytest.mark.parametrize("source, eligible", [("home", True), ("archive", False), ("archive", True)])
+def test_moved_canonical_log_uses_the_current_target(board_api, capsys, monkeypatch, source, eligible):
     board_api.add_board("archive", 1, access=True)["_childTitle"] = "Archive"
     assert board_api.run() == 0
     log, = board_api.items["logs"]
@@ -330,14 +336,20 @@ def test_moved_canonical_log_only_returns_from_home(board_api, capsys, monkeypat
     board_api.items["logs"].remove(log)
     log["canvasId"] = source
     board_api.items[source].append(log)
+    if source == "archive" and eligible:
+        board_api.items["home"][0]["_childTitle"] = "Logs"
+        board_api.items["home"][1]["_childTitle"] = "Archive"
+        board_api.target = "archive"
     capsys.readouterr()
     board_api.calls.clear()
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
 
     assert board_api.run() == 0
     output = capsys.readouterr().out
-    if source == "home":
-        assert board_api.items["logs"] == [log]
+    if eligible:
+        target = "logs" if source == "home" else "archive"
+        assert board_api.items[target] == [log]
+        assert board_api.destination == target
         assert log["data"]["text"] == f"2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n{old_data['text']}"
         assert 'rank.log_failed' not in output
     else:
@@ -384,6 +396,12 @@ def test_rejected_move_then_trash_keeps_replacement_on_blocked_destination(board
         {"type": "paragraph", "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},
         {"type": "paragraph", "content": [{"type": "text", "text": "Last night's decision"}]},
         {"type": "heading", "content": [{"type": "text", "text": "2026-11-20 03:00 UTC"}]},
+    ]},
+    {"type": "doc", "content": [
+        {"type": "heading", "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "2026-11-20 03:00 UTC"}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "A decision from the middle run"}]},
+        {"type": "heading", "content": [{"type": "text", "text": "2026-11-19 03:00 UTC"}]},
     ]},
     {"type": "doc", "content": [{"type": "paragraph", "content": {}}]},
     {"type": "doc", "content": [{"type": "heading", "content": [{"type": "text", "text": None}]}]},
@@ -432,6 +450,7 @@ def test_incompatible_board_replies_are_nonfatal(board_api, capsys, method, path
         board_api.add_board("logs", 1, access=True)
         board_api.target = "logs"
     if path.endswith("/move"):
+        board_api.legacy_id = "i_legacy"
         board_api.items["home"].append({"id": "i_legacy", "type": "document", "createdAt": 2,
                                        "data": {"filingLog": True}})
     board_api.replies[(method, path)] = reply

@@ -120,31 +120,24 @@ class TasksClient:
             raise TaskAPIError("incompatible filing log response: missing state")
         home = _filing_id(root.get("rootCanvasId"), "Home canvas ID")
         logs = _filing_id(root["filingLogTarget"], "target canvas ID", nullable=True)
-        tracked = root["filingLog"]
+        log = root["filingLog"]
         selected = root["filingLogDestination"]
-        source = tracked_id = selected_id = None
+        source = log_id = selected_id = None
         if selected is not None:
             if not isinstance(selected, dict):
                 raise TaskAPIError("incompatible filing log response: destination")
             selected_id = _filing_id(selected.get("id"), "destination canvas ID")
-        if tracked is not None:
-            if not isinstance(tracked, dict) or "canvasId" not in tracked:
-                raise TaskAPIError("incompatible filing log response: tracked document")
-            tracked_id = _filing_id(tracked.get("id"), "tracked document ID")
-            source = _filing_id(tracked["canvasId"], "source canvas ID", nullable=True)
-        if source and source not in (home, selected_id):
+        if log is not None:
+            if not isinstance(log, dict) or "canvasId" not in log:
+                raise TaskAPIError("incompatible filing log response: filing document")
+            log_id = _filing_id(log.get("id"), "filing document ID")
+            source = _filing_id(log["canvasId"], "source canvas ID", nullable=True)
+        if source and source not in (home, selected_id, logs):
             raise TaskAPIError("canonical filing log is on an unrelated board")
 
-        home_items = self._filing_items(home) if tracked is None or logs is None else []
-        move_id = tracked_id if source and source != logs else None
-        if tracked is None:
-            legacy = [it for it in home_items if it["type"] == "document" and isinstance(it.get("data"), dict)
-                      and it["data"].get("filingLog") is True]
-            if any(type(it.get("createdAt")) is not int for it in legacy):
-                raise TaskAPIError("incompatible filing log response: legacy document creation time")
-            if legacy:
-                move_id = min(legacy, key=lambda it: (it["createdAt"], it["id"]))["id"]
+        move_id = log_id if source and source != logs else None
         if logs is None:
+            home_items = self._filing_items(home)
             board = self.add_filing_card(home, "board", {"title": "Logs"}, home_items, log_to_move=move_id)
             data = board.get("data")
             logs = _filing_id(data.get("childCanvasId") if isinstance(data, dict) else None, "created Logs canvas ID")
@@ -160,7 +153,7 @@ class TasksClient:
             if card.get("id") != move_id or card.get("type") != "document":
                 raise TaskAPIError("incompatible filing log response: moved document")
         elif source:
-            card = canonical(items, tracked_id)
+            card = canonical(items, log_id)
         else:
             card = None
         return card, logs, items

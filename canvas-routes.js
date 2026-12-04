@@ -24,13 +24,11 @@ const {
   taskAuth,
   filingLog: {
     filingLogState,
-    filingLogAuth: authorizeFilingLog,
     filingLogTarget,
-    liveFilingLog,
+    canAppendFilingLog,
     canCreateFilingLog,
     canMoveFilingLog,
     recordFilingLog,
-    filingBoardId,
   } = {},
 } = require('./tasks-api');
 const tasklist = require('./tasklist');
@@ -67,7 +65,7 @@ const router = express.Router();
 const filingLogUnavailable = res => res.status(503).json({ error: 'filing log is unavailable' });
 const filingLogAuth = (req, res, next) => {
   if (req.body?.filingLog !== true) return next();
-  return canCreateFilingLog ? authorizeFilingLog(req, res, next) : filingLogUnavailable(res);
+  return canAppendFilingLog ? taskAuth(req, res, next) : filingLogUnavailable(res);
 };
 
 // A card may only sit inside a live column on its own canvas, and columns
@@ -125,7 +123,7 @@ const canvasOut = c => Object.assign({}, c, { agentAccess: !!c.agentAccess });
 router.get('/api/root', (req, res) => {
   const root = rootCanvasId();
   if (req.query.filingLog !== 'true') return res.json({ rootCanvasId: root });
-  if (!canCreateFilingLog) return filingLogUnavailable(res);
+  if (!canAppendFilingLog) return filingLogUnavailable(res);
   taskAuth(req, res, () => res.json(filingLogState(root)));
 });
 
@@ -170,6 +168,9 @@ router.post('/api/item', filingLogAuth, (req, res) => {
   const canvas = stmt.getCanvas.get(b.canvasId);
   if (!canvas) return res.status(400).json({ error: 'bad canvasId' });
   const filingLog = b.filingLog === true;
+  if (!filingLog && b.type === 'document' && b.data?.filingLog === true) {
+    return res.status(400).json({ error: 'filing log creation requires the filing log request flag' });
+  }
   const logToMove = filingLog && b.type === 'board' ? b.filingLogItemId : undefined;
   if (
     filingLog &&
@@ -254,12 +255,7 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
   if (!row) return res.status(404).json({ error: 'not found' });
   const it = rowToItem(row);
   const b = req.body || {};
-  if (
-    b.filingLog === true &&
-    (it.id !== liveFilingLog()?.id || it.canvasId !== filingBoardId() || it.canvasId !== filingLogTarget())
-  ) {
-    return res.status(409).json({ error: 'filing log source or destination changed' });
-  }
+  const filingLog = b.filingLog === true;
   const linkError = itemLinkError(it, b.data);
   if (linkError) return res.status(400).json({ error: linkError });
   const { title, icon } = b.data || {};
@@ -307,8 +303,8 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
     it.data = toRich(rest);
   }
 
-  const isBoard = it.type === 'board' && it.data && it.data.childCanvasId;
-  db.transaction(() => {
+  const saved = db.transaction(() => {
+    if (filingLog && !canAppendFilingLog(it)) return false;
     if (childCanvas) {
       if (b.color !== undefined) childCanvas.color = b.color;
       if (title != null) childCanvas.title = String(title).slice(0, 200);
@@ -320,7 +316,10 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
       stmt.updateCanvas.run(childCanvas);
     }
     saveItem(it);
+    if (filingLog) recordFilingLog(it.canvasId, it.id);
+    return true;
   })();
+  if (!saved) return res.status(409).json({ error: 'filing log source or destination changed' });
 
   res.json(it);
 });
