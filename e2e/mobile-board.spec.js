@@ -38,9 +38,17 @@ test('offline banner overlays Quick notes without moving it', async ({ page, con
     el.style.pointerEvents = 'auto';
     const foreground = document.elementFromPoint(x + width / 2, y + height / 2) === el;
     el.style.removeProperty('pointer-events');
-    return { x, y, width, foreground };
+    const insetProbe = document.createElement('div');
+    insetProbe.style.height = 'env(safe-area-inset-top)';
+    document.body.append(insetProbe);
+    const inset = insetProbe.getBoundingClientRect().height;
+    insetProbe.remove();
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return { x, y, width, foreground, inset, textTop: text.getBoundingClientRect().top };
   });
   expect(placement).toMatchObject({ x: 0, y: 0, width: before.width, foreground: true });
+  expect(placement.textTop).toBeGreaterThan(placement.inset);
   expect(await notes.boundingBox()).toEqual(before);
 });
 

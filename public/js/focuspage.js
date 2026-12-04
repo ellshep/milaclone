@@ -35,6 +35,7 @@ const resetBtn = $('#reset');
 const queueEl = $('#queue');
 
 let tasks = [];
+let loadFailed = false;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 
@@ -58,11 +59,10 @@ async function load() {
     const view = await readJSON('/api/focus?limit=all', { requireOk: true });
     if (!view) throw new Error('Focus is unavailable');
     tasks = view.tasks;
+    loadFailed = false;
   } catch {
     tasks = [];
-    render();
-    showMessage("Can't reach the board. Use refresh to try again.");
-    return;
+    loadFailed = true;
   }
   render();
 }
@@ -79,7 +79,9 @@ function render() {
   const queued = tasks.length - 3;
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
-  showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
+  document.body.toggleAttribute('data-focus-load-failed', loadFailed);
+  if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
+  else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
   if (m === 'three') renderThree();
   else renderList();
 }

@@ -18,25 +18,23 @@
   </head>
   <body data-mode="three">
     <header class="focus-header">
-      <div class="focus-actions">
-        <nav class="controls" aria-label="Focus page">
-          <span id="queue" class="queue" hidden></span>
-          <a href="#" data-mode-link="three">Three</a>
-          <a href="#list" data-mode-link="list">List</a>
-        </nav>
-        <button id="refresh" type="button" aria-label="Refresh">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-            <path
-              d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
-        </button>
-      </div>
+      <nav class="controls" aria-label="Focus page">
+        <span id="queue" class="queue" hidden></span>
+        <a href="#" data-mode-link="three">Three</a>
+        <a href="#list" data-mode-link="list">List</a>
+      </nav>
+      <button id="refresh" type="button" aria-label="Refresh">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <path
+            d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
     </header>
     <main>
       <ol id="three" class="three" aria-label="Focus three" aria-live="polite"></ol>

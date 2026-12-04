@@ -150,9 +150,14 @@ test.describe('Offline banner on a narrow phone', () => {
     expect((await refresh.boundingBox()).y).toBeGreaterThanOrEqual(bottom);
     await expect(page.getByRole('navigation', { name: 'Focus page' })).toHaveCSS('opacity', '0');
 
+    // #243: recovery can clear the strip before the failed Focus read is retried.
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await expect(banner(page)).toBeHidden();
+    await expect(page.locator('#empty')).toContainText('Use refresh to try again.');
+    await expect(refresh).toHaveCSS('opacity', '1');
+
     await page.unroute(path);
     await refresh.tap();
-    await expect(banner(page)).toBeHidden();
     await expect(page.locator('#empty')).not.toContainText('Use refresh to try again.');
   });
 

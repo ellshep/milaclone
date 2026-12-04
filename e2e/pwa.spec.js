@@ -48,24 +48,29 @@ test.describe('offline', () => {
     await page.reload();
     await expect(page.locator('.item.type-note')).toContainText('Still here offline');
 
-    // The worker registers, and the page's own loads (shell, modules, this board) reach its cache.
+    // #243: the banner on a reopened board must come from a cache hit, not a failed startup read.
+    const startupReads = ['/api/root', '/api/canvas/' + id, '/api/todos'];
     await expect
       .poll(() =>
-        page.evaluate(async id => !!(await caches.match('/api/canvas/' + id)) && !!(await caches.match('/')), id)
+        page.evaluate(
+          async urls => (await Promise.all(urls.map(url => caches.match(url)))).every(Boolean),
+          ['/', ...startupReads]
+        )
       )
       .toBe(true);
     // A warm cache does not mean the worker has claimed this page yet.
     await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toMatch(/\/sw\.js$/);
 
     await context.setOffline(true);
-    const boardRead = page.waitForResponse(r => r.url().endsWith('/api/canvas/' + id));
+    const reads = Promise.all(startupReads.map(path => page.waitForResponse(r => new URL(r.url()).pathname === path)));
     await page.reload();
     await expect(page.locator('.item.type-note')).toContainText('Still here offline');
     await expect(page.locator('#crumbs')).toContainText('fixture');
-    // #243: a reopened board recognizes the worker's fallback response as stale.
-    const response = await boardRead;
-    expect(response.fromServiceWorker()).toBe(true);
-    expect(await response.headerValue('x-mila-cache')).toBe('hit');
+    for (const response of await reads) {
+      expect(response.status()).toBe(200);
+      expect(response.fromServiceWorker()).toBe(true);
+      expect(await response.headerValue('x-mila-cache')).toBe('hit');
+    }
     await expect(page.locator('#offline-banner')).toBeVisible();
   });
 

@@ -91,24 +91,18 @@ ol {
 
 .focus-header {
   position: fixed;
-  inset: 0 0 auto;
+  top: calc(34px + env(safe-area-inset-top));
+  right: calc(22px + env(safe-area-inset-right));
   z-index: 3;
-  pointer-events: none;
-}
-
-.focus-actions {
-  width: fit-content;
-  margin: calc(34px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 0 auto;
-  pointer-events: auto;
 }
 
 @media (max-width: 480px) {
-  .focus-actions {
-    margin-top: calc(50px + env(safe-area-inset-top));
+  .focus-header {
+    top: calc(50px + env(safe-area-inset-top));
   }
 }
 
-.focus-actions,
+.focus-header,
 .controls {
   display: flex;
   align-items: center;
@@ -123,8 +117,9 @@ ol {
 }
 
 body:hover :is(.controls, #refresh),
-.focus-actions:focus-within :is(.controls, #refresh),
-#offline-banner:not(:empty) ~ .focus-header #refresh {
+.focus-header:focus-within :is(.controls, #refresh),
+#offline-banner:not(:empty) ~ .focus-header #refresh,
+[data-focus-load-failed] #refresh {
   opacity: 1;
 }
 
