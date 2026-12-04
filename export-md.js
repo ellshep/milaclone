@@ -77,11 +77,18 @@ function exportMarkdown(canvasId, origin = '') {
   const canvas = stmt.getCanvas.get(canvasId);
   if (!canvas) return null;
   const boards = [];
+  const seen = new Set([canvas.id]);
   const section = c => {
     const items = itemsForCanvas(c.id);
     const lines = ['# ' + (oneLine(c.title) || 'Board'), ''];
     for (const it of items.filter(i => !i.parentItemId).sort(readingOrder)) {
-      if (it.type === 'board') boards.push(it.data.childCanvasId);
+      if (it.type === 'board') {
+        const childId = it.data.childCanvasId;
+        if (!seen.has(childId)) {
+          seen.add(childId);
+          boards.push(childId);
+        }
+      }
       const cards = it.type === 'column' ? items.filter(k => k.parentItemId === it.id).sort((a, b) => a.y - b.y) : [it];
       for (const k of cards) lines.push(...cardLines(k, origin));
     }
