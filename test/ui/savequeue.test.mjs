@@ -41,6 +41,27 @@ it('adopts only server status metadata in place if the displayed tasks agree', (
   expect(task).toEqual(saved);
 });
 
+it('#124 adopts move metadata in place without replacing displayed tasks', () => {
+  const milk = { id: 'milk', text: 'Buy milk', status: 'done' };
+  const parcel = { id: 'parcel', text: 'Post the parcel', status: 'open' };
+  const tasks = [milk, parcel];
+  const move = {
+    from: 'i_inbox',
+    at: Date.parse('2026-11-20T09:30:00Z'),
+    by: 'api',
+    reason: 'Post office closes early',
+  };
+  const saved = [
+    { ...milk, moved: null },
+    { ...parcel, moved: move },
+  ];
+  expect(adoptTaskMetadata(tasks, saved)).toBe(true);
+  expect(tasks[0]).toBe(milk);
+  expect(tasks[1]).toBe(parcel);
+  expect(milk.moved).toBeNull();
+  expect(parcel.moved).toEqual(move);
+});
+
 describe('save queue', () => {
   it('sends every field edited inside the debounce window as one save', async () => {
     const { q, sent } = setup();
