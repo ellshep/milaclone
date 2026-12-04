@@ -115,6 +115,17 @@ test.describe('Offline banner on a narrow phone', () => {
   test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
   const topInset = 47;
 
+  async function expectViewportCover(page) {
+    const viewportFit = await page.locator('meta[name="viewport"]').evaluate(meta => {
+      const directives = meta.content
+        .toLowerCase()
+        .split(',')
+        .map(directive => directive.trim().split(/\s*=\s*/));
+      return Object.fromEntries(directives)['viewport-fit'];
+    });
+    expect(viewportFit).toBe('cover');
+  }
+
   test.beforeEach(async ({ page, context }) => {
     const cdp = await context.newCDPSession(page);
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: topInset, left: 0, right: 0, bottom: 0 } });
@@ -124,6 +135,7 @@ test.describe('Offline banner on a narrow phone', () => {
     const path = '**/api/focus?limit=all';
     await page.route(path, route => route.fulfill({ status: 503, json: { error: 'Service unavailable' } }));
     await page.goto('/focus');
+    await expectViewportCover(page);
     await expect(banner(page)).toBeVisible();
     await expect(page.locator('#empty')).toContainText('Use refresh to try again.');
 
@@ -169,6 +181,7 @@ test.describe('Offline banner on a narrow phone', () => {
 
   test('keeps the Quick notes banner text below a nonzero top inset', async ({ page, context }) => {
     await page.goto('/');
+    await expectViewportCover(page);
     await page.locator('#mNotes').tap();
     const notes = page.locator('#quicknotes');
     await expect(notes).toBeVisible();
