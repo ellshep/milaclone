@@ -116,8 +116,11 @@ class TasksClient:
             return card
 
         root = self._filing_object("GET", "/api/root", params={"filingLog": "true"})
-        if not {"filingLogTarget", "filingLog", "filingLogDestination"} <= root.keys():
+        if not ({"filingLogTarget", "filingLog", "filingLogDestination"} <= root.keys()
+                and isinstance(root.get("filingLogInTrash"), bool)):
             raise TaskAPIError("incompatible filing log response: missing state")
+        if root["filingLogInTrash"]:
+            raise TaskAPIError("Filing log is in Trash")
         home = _filing_id(root.get("rootCanvasId"), "Home canvas ID")
         logs = _filing_id(root["filingLogTarget"], "target canvas ID", nullable=True)
         log = root["filingLog"]
@@ -131,7 +134,7 @@ class TasksClient:
             if not isinstance(log, dict) or "canvasId" not in log:
                 raise TaskAPIError("incompatible filing log response: filing document")
             log_id = _filing_id(log.get("id"), "filing document ID")
-            source = _filing_id(log["canvasId"], "source canvas ID", nullable=True)
+            source = _filing_id(log["canvasId"], "source canvas ID")
         if source and source not in (home, selected_id, logs):
             raise TaskAPIError("canonical filing log is on an unrelated board")
 
@@ -158,8 +161,9 @@ class TasksClient:
             card = None
         return card, logs, items
 
-    def update_item(self, item_id: str, data: dict) -> dict:
-        return self._filing_object("PATCH", f"/api/item/{item_id}", json={"data": data, "filingLog": True})
+    def update_item(self, item_id: str, data: dict, base: dict) -> dict:
+        return self._filing_object("PATCH", f"/api/item/{item_id}",
+                                   json={"data": data, "filingLog": True, "filingLogBase": base})
 
     @staticmethod
     def _card_position(items: list[dict]) -> dict:

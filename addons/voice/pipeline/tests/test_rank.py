@@ -50,15 +50,15 @@ class FakeClient:
     def filing_log(self):
         return self.log, "c_logs", [self.log] if self.log else []
 
-    def update_item(self, item_id, data):
+    def update_item(self, item_id, data, base):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
-        self.log["data"] = data
+        self.log["data"].update(data)
 
     def add_filing_card(self, canvas_id, kind, data, items):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
-        self.log = {"id": "i_log", "type": kind, "canvasId": canvas_id, "data": data}
+        self.log = {"id": "i_log", "type": kind, "canvasId": canvas_id, "data": {**data, "filingLog": True}}
 
 
 def answer(monkeypatch, *rows):

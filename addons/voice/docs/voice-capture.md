@@ -141,14 +141,18 @@ Each run then writes the **Filing log**, a document card in **Home → Logs**: t
 run's time and, for every Inbox task it considered, where it moved or why it
 stayed. Newest run first, the last 30 kept. The ranker moves the existing card
 and its history to the oldest Logs board on Home if that board already allows
-agents. If the board is blocked and the ranker has never used it, the ranker
-creates a separate, empty Logs board with agent access. Later runs reuse that
-destination while it remains a Logs board on Home, even if the owner chooses
-**Block Agents** or deletes the log card. If a blocked log board is renamed or
-nested, the ranker keeps updating the same card there until agents are allowed.
+agents. An ordinary destination follows that rule when the oldest board changes.
+If the oldest board is blocked and the ranker has never used it, the ranker
+creates a separate Logs board with agent access and reuses it while it remains
+a Logs board on Home. If the owner chooses **Block Agents** on the selected
+board, the ranker keeps updating the same card there through renaming or nesting
+until the owner allows agents again. Logging pauses while the original card is
+in Trash. Restoring it resumes the same log, and emptying Trash permits a new one.
 The dry run prints the planned moves as `→ List: task - reason` and the log entry
 it would write. The ranker skips rewriting logs with content before the first
-run heading. When it rebuilds a log, it keeps run headings and paragraphs.
+run heading, timestamps outside their headings, or blocks other than headings
+and paragraphs. An edit to the document or its search text during an append
+also skips that night's log write. Ranking continues in these cases.
 
 To undo a move: "Back to Inbox" comes with the focus page's row menu (F4.3 in
 `docs/focus-redesign.md`). Until then, move it back with the task API, using the

@@ -144,12 +144,9 @@ router.get('/api/canvas/:id', (req, res) => {
   res.json({ canvas: canvasOut(canvas), items, breadcrumb: breadcrumb(canvas.id) });
 });
 
-router.patch('/api/canvas/:id', filingLogAuth, (req, res) => {
+router.patch('/api/canvas/:id', (req, res) => {
   const canvas = stmt.getCanvas.get(req.params.id);
   if (!canvas) return res.status(404).json({ error: 'not found' });
-  if (req.body?.filingLog === true) {
-    return res.status(400).json({ error: 'filing log registration is unavailable on this route' });
-  }
   const { title, color, icon, agentAccess } = req.body || {};
   if (typeof title === 'string') canvas.title = title.slice(0, 200);
   if (typeof color === 'string') canvas.color = color;
@@ -176,7 +173,7 @@ router.post('/api/item', filingLogAuth, (req, res) => {
     filingLog &&
     (b.type === 'board'
       ? b.canvasId !== rootCanvasId() || b.data?.title !== 'Logs'
-      : b.type !== 'document' || b.data?.filingLog !== true)
+      : b.type !== 'document' || !b.data || typeof b.data !== 'object' || Array.isArray(b.data))
   ) {
     return res.status(400).json({ error: 'invalid filing log item' });
   }
@@ -201,7 +198,8 @@ router.post('/api/item', filingLogAuth, (req, res) => {
     data: b.data || {},
     createdAt: Date.now(),
   };
-  if (!filingLog && typeof item.data === 'object') delete item.data.filingLog;
+  if (filingLog && item.type === 'document') item.data.filingLog = true;
+  else if (typeof item.data === 'object') delete item.data.filingLog;
   if (RICH_TYPES.has(item.type)) item.data = toRich(item.data);
   if (Array.isArray(item.data.tasks)) {
     const tasks = tasklist.withIds(item.data.tasks, () => id('t_'));
@@ -210,11 +208,14 @@ router.post('/api/item', filingLogAuth, (req, res) => {
   }
 
   const created = db.transaction(() => {
+    let dedicated;
     if (filingLog) {
       const target = item.type === 'board' ? null : canvas.id;
+      const choice = filingLogTarget();
       const sourceOk =
         logToMove === undefined ? canCreateFilingLog() : typeof logToMove === 'string' && canMoveFilingLog(logToMove);
-      if (target !== filingLogTarget() || !sourceOk) return false;
+      if (target !== choice.id || !sourceOk) return false;
+      dedicated = choice.dedicated;
     }
     // A board item owns a freshly created child canvas.
     if (item.type === 'board') {
@@ -235,7 +236,7 @@ router.post('/api/item', filingLogAuth, (req, res) => {
         if (logToMove !== undefined && !moveItemDeep([{ id: logToMove, x: 60, y: 60 }], childId)) {
           throw new Error('filing log cannot be moved');
         }
-        recordFilingLog(childId, logToMove);
+        recordFilingLog(childId, logToMove, dedicated);
       }
     } else if (filingLog) {
       recordFilingLog(canvas.id, item.id);
@@ -304,7 +305,7 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
   }
 
   const saved = db.transaction(() => {
-    if (filingLog && !canAppendFilingLog(it)) return false;
+    if (filingLog && !canAppendFilingLog(it, b.filingLogBase)) return false;
     if (childCanvas) {
       if (b.color !== undefined) childCanvas.color = b.color;
       if (title != null) childCanvas.title = String(title).slice(0, 200);
@@ -380,7 +381,7 @@ router.post('/api/item/:id/move', filingLogAuth, (req, res) => {
   const filingLog = req.body?.filingLog === true;
   const itemId = req.params.id;
   const ok = db.transaction(() => {
-    if (filingLog && (t.canvasId !== filingLogTarget() || !canMoveFilingLog(itemId))) return null;
+    if (filingLog && (t.canvasId !== filingLogTarget().id || !canMoveFilingLog(itemId))) return null;
     const moved = moveItemDeep(t.list, t.canvasId);
     if (moved && filingLog) recordFilingLog(t.canvasId, itemId);
     return moved;

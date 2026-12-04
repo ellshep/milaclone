@@ -257,13 +257,7 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
 
 
 _LOG_INLINE = ("text", "hardBreak")
-_LOG_BLOCKS = ("heading", "paragraph", "blockquote", "codeBlock", "horizontalRule", "bulletList", "orderedList", "taskList")
-_LOG_CHILDREN = {
-    "heading": _LOG_INLINE, "paragraph": _LOG_INLINE, "codeBlock": ("text",),
-    "blockquote": _LOG_BLOCKS, "listItem": _LOG_BLOCKS, "taskItem": _LOG_BLOCKS,
-    "bulletList": ("listItem",), "orderedList": ("listItem",), "taskList": ("taskItem",),
-}
-_LOG_CONTAINERS = ("blockquote", "listItem", "taskItem", "bulletList", "orderedList", "taskList")
+_LOG_BLOCKS = ("heading", "paragraph")
 _LOG_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:[A-Z]{2,8}|ChST|[+-]\d{2}(?:\d{2})?)", re.ASCII)
 
 
@@ -272,7 +266,7 @@ def _node_text(node: object, allowed: tuple[str, ...]) -> str:
         raise ValueError("invalid Filing log node")
     kind = node["type"]
     content = node.get("content", [])
-    if not isinstance(content, list) or (kind in _LOG_CONTAINERS and not content):
+    if not isinstance(content, list):
         raise ValueError("invalid Filing log node content")
     if kind == "text":
         text = node.get("text")
@@ -281,10 +275,11 @@ def _node_text(node: object, allowed: tuple[str, ...]) -> str:
         return text
     if "text" in node:
         raise ValueError("invalid Filing log text")
-    text = "".join(_node_text(child, _LOG_CHILDREN.get(kind, ())) for child in content)
-    if kind in ("listItem", "taskItem") and content[0]["type"] != "paragraph":
-        raise ValueError("invalid Filing log list item")
-    return "\n" if kind == "hardBreak" else text
+    if kind == "hardBreak":
+        if content:
+            raise ValueError("invalid Filing log node content")
+        return "\n"
+    return "".join(_node_text(child, _LOG_INLINE) for child in content)
 
 
 def log_runs(doc: dict | None) -> list[dict]:
@@ -298,10 +293,11 @@ def log_runs(doc: dict | None) -> list[dict]:
         text = _node_text(node, _LOG_BLOCKS)
         if node["type"] == "heading":
             runs.append({"at": text, "lines": []})
-        elif not runs and (text.strip() or node["type"] != "paragraph"):
-            raise ValueError("invalid Filing log history without run headings")
-        elif node["type"] == "paragraph" and runs and text:
-            if _LOG_STAMP.fullmatch(text.strip()):
+        elif not runs:
+            if text.strip():
+                raise ValueError("invalid Filing log history without run headings")
+        else:
+            if any(_LOG_STAMP.fullmatch(line.strip()) for line in text.split("\n")):
                 raise ValueError("invalid Filing log history with a run timestamp outside its heading")
             runs[-1]["lines"].append(text)
     return runs
@@ -309,8 +305,7 @@ def log_runs(doc: dict | None) -> list[dict]:
 
 def log_card(runs: list[dict]) -> dict:
     """The Filing log card's data: the TipTap doc the board shows, and its plain
-    text for the snippet, search and export (a document card keeps both itself).
-    `filingLog` marks the card as the ranker's."""
+    text for the snippet, search and export (a document card keeps both itself)."""
     def node(kind, text, **attrs):
         inline = []
         for index, part in enumerate(text.split("\n")):
@@ -325,7 +320,7 @@ def log_card(runs: list[dict]) -> dict:
         content.append(node("heading", r["at"], level=2))
         content += [node("paragraph", line) for line in r["lines"]]
         text += [r["at"], *r["lines"], ""]
-    return {"title": LOG_TITLE, "filingLog": True, "doc": {"type": "doc", "content": content},
+    return {"title": LOG_TITLE, "doc": {"type": "doc", "content": content},
             "text": "\n".join(text[:-1])}
 
 
@@ -348,7 +343,8 @@ def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) 
             raise ValueError("invalid Filing log history without run headings")
         data = log_card([entry, *runs][:LOG_RUNS])
         if card:
-            client.update_item(card["id"], data)
+            base = {key: stored[key] for key in ("doc", "text") if key in stored}
+            client.update_item(card["id"], data, base)
         else:
             client.add_filing_card(logs, "document", data, items)
     except (TaskAPIError, ValueError, RecursionError) as e:
