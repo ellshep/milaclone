@@ -361,6 +361,9 @@ async function saveOrder(ids) {
       body: JSON.stringify({ ids }),
     });
     if (!r.ok) throw new Error(String(r.status));
+    // These headers invalidate a pending recovery read. Do not make its
+    // replacement wait for this response body.
+    if (recoveringOrder || reconciliationRequest) markOverlappingOrders();
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
     write.committedAt = listCutoff;

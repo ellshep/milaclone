@@ -1,6 +1,6 @@
 'use strict';
 
-// Focus list recovery for one order write at a time.
+// Focus list recovery after an order response is interrupted.
 const { test, expect } = require('@playwright/test');
 const {
   focusRead,
@@ -141,6 +141,46 @@ for (const via of ['the fallback', 'Refresh']) {
     await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
   });
 }
+
+// Issue #243: a newer confirmed order must not strand an interrupted save's recovery.
+test('Focus recovers an interrupted Reset while a newer order body is stalled', async ({ page }) => {
+  const queuedBooks = { ...books, tier: 'queue' };
+  const resetTasks = [milk, rent, queuedBooks];
+  const placedRent = { ...rent, tier: 'placed' };
+  const committed = [books, placedRent, milk];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, milk, rent] } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+
+  const [resetBody, reorderBody] = await holdResponseBodies(page, orderWrite, 2);
+  await page.route('**' + orderWrite, route => {
+    const { ids } = route.request().postDataJSON();
+    if (!ids.length) return route.fulfill({ contentType: 'application/json', body: '{"tasks":' });
+    expect(ids).toEqual([books.id, rent.id]);
+    return route.fulfill({ json: { tasks: committed } });
+  });
+  const recovering = Promise.withResolvers();
+  let reads = 0;
+  await page.route(focusRead, route => {
+    if (++reads === 1) return recovering.resolve(route);
+    return route.fulfill({ json: { tasks: committed } });
+  });
+
+  await reset.click();
+  await resetBody.reading;
+  resetBody.release();
+  const staleRead = await recovering.promise;
+  await page.getByRole('listitem').filter({ hasText: rent.text }).press('Alt+ArrowUp');
+  await reorderBody.reading;
+  await staleRead.fulfill({ json: { tasks: resetTasks } });
+  const titles = page.locator('#list .row-title');
+  await expect(titles).toHaveText([books.text, rent.text, milk.text]);
+  reorderBody.release();
+  await reorderBody.settled;
+  await expect(titles).toHaveText([books.text, rent.text, milk.text]);
+  expect(reads).toBe(2);
+});
 
 for (const when of ['after Done invalidates its read', 'after a Done hold ends']) {
   test(`Focus recovers an interrupted Reset ${when}`, async ({ page }) => {
