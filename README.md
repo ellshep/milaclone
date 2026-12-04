@@ -22,7 +22,8 @@ file you own.
   every board with ⌘K.
 - **Trash and undo:** deleting moves a card to Trash, so it can always be
   restored.
-- **Export:** a board to Markdown, or a full database backup.
+- **Export.** Markdown includes each board it finds once, even when several
+  board cards link to it. You can also download a full database backup.
 - **Mobile layout,** including [Quick notes](#quick-notes-every-to-do-list-in-one-place),
   a task view of every to-do list.
 - **Dark mode** that follows your system setting.

@@ -201,6 +201,7 @@ router.patch('/api/item/:id', (req, res) => {
   const linkError = itemLinkError(it, b.data);
   if (linkError) return res.status(400).json({ error: linkError });
   const { title, icon } = b.data || {};
+  // Clients can echo null title or icon during a move. Null color clears the color.
   const editsTitleOrIcon = title != null || icon != null;
   let childCanvas;
   if (it.type === 'board' && (b.color !== undefined || editsTitleOrIcon)) {
