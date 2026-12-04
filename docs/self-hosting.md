@@ -172,14 +172,17 @@ before starting the older version. The restored database reflects the board
 at the time of the snapshot.
 
 Versions before [R6 move history](focus-redesign.md#decisions) cannot read the
-grouped move record. Before rolling back to one, save a consistent snapshot of
-the current board through `/api/backup`. Stop `app` before replacing the database
-with the `board.pre-moves-*.db` snapshot, if it exists. Do not pair that snapshot
-with the newer database's `-wal` or `-shm` files. The snapshot restores the board
-as it was at the time of the migration. If the database you keep contains
-grouped move records, stop the `ranker` service before rolling back and keep
-`RANK_SCHEDULE=off` while running the older version. This keeps the older
-ranker from filing tasks you already returned to the Inbox.
+grouped move record. Do not let the older app write to the upgraded database.
+Use the `board.pre-moves-*.db` snapshot or a backup from before the upgrade.
+If neither exists, keep running the newer app.
+
+1. Pause board edits and stop `ranker` if the voice profile is enabled.
+2. Save the current board through `/api/backup` so you retain post-upgrade edits.
+3. Stop `app` before you replace its database with the compatible snapshot.
+   Do not pair the snapshot with the newer database's `-wal` or `-shm` files.
+
+The older app sees the board as of the restored snapshot. Keep the newer backup
+separate; restoring either file does not merge the two sets of edits.
 
 Roll back by pointing the same loop at the previous commit:
 
