@@ -8,11 +8,10 @@ import { retryDelay } from './api.js';
 // one replacing the other in a shared queue.
 //
 // For each item: fields edited inside the debounce window go out together as
-// one PATCH; a to-do edit carries `baseTasks`, the list as this surface last
-// got it from the server, so the server can merge three ways; after a to-do
-// save the server's list becomes the new base (or, while more edits are
-// pending and the surface keeps its own copy, the list that save sent). A save
-// that may work later goes back in the queue and is retried with backoff,
+// one PATCH. A to-do edit carries `baseTasks` so the server can merge three
+// ways. A to-do save uses the server's list as the new base, or the list that
+// save sent when the surface keeps its own copy while more edits are pending.
+// A save that may work later goes back in the queue and is retried with backoff,
 // sending each field's *current* value at that moment (never the failed one, so
 // a retry can't undo a newer edit), unless the surface no longer holds the item
 // (Quick notes drops a list as it deletes it): then the failed value, which no

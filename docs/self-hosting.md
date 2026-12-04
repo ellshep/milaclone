@@ -127,10 +127,12 @@ The server runs from a git checkout, so deploying is: move the checkout to the
 commit you want, then rebuild the image. Code is baked into the image at build
 time, so `docker compose restart` alone will **not** pick up changes.
 
-Before starting older code by any path (script, branch checkout or rebuild),
-check whether it requires a [compatible database snapshot](#roll-back). Stop
-Compose watch before switching revisions across the move-history upgrade.
-Resuming watch is safe after the full rebuild, not before.
+Follow [Roll back](#roll-back) before deploying older code, including through
+a revert. When upgrading across [R6](focus-redesign.md#decisions), stop
+Compose watch before switching revisions. With the `voice` profile active,
+stop `ranker` first, then run the full `docker compose up -d --build` to
+upgrade `app` and `ranker` together. The ranker uses the app's move history
+to select filing candidates. Resume watch after the full rebuild.
 
 Deploy the latest `main` with the script:
 
@@ -179,16 +181,18 @@ docker compose logs -f app           # ctrl-C to stop following
 
 ### Roll back
 
-When rolling back across the [F1 task status upgrade](focus-redesign.md#f1--one-status-field),
-save a copy of the current database and restore the pre-migration snapshot
-before starting the older version. The restored database reflects the board
-at the time of the snapshot.
+Crossing a database format change requires a snapshot compatible with the
+version you are starting. This applies to the
+[F1 task status upgrade](focus-redesign.md#f1--one-status-field) and
+[R6 move history](focus-redesign.md#decisions). If there is no compatible
+snapshot, keep running the newer app.
 
-Versions before [R6 move history](focus-redesign.md#decisions) cannot read the
-grouped move record. Do not let the older app write to the upgraded database.
-Use a snapshot compatible with the version you are starting: the
-`board.pre-moves-*.db` snapshot for the move migration, or an older backup
-if needed. If no compatible snapshot exists, keep running the newer app.
+On startup R6 converts and removes the flat move fields in live and
+trashed to-do lists. Before rewriting any affected lists, it
+takes a consistent `board.pre-moves-*.db` snapshot in the data directory
+(`/data` in Docker). Lists without legacy move fields are left alone. If no
+lists qualify, startup skips this snapshot. Use an earlier backup if the R6
+snapshot is too recent for the version you are restoring.
 
 1. Pause automatic deploys and wait for any active deploy to finish. With
    systemd, stop `milaclone-deploy.timer` and wait until
@@ -199,15 +203,17 @@ if needed. If no compatible snapshot exists, keep running the newer app.
    edits finish. With the voice profile enabled, drain pending captures and stop
    `pipeline` and `ranker` before taking the final backup.
 2. Use the [backup command](#run-it-with-docker) to save and verify the current
-   board in a separate directory. Keep both copies; if verification fails, stop
-   here before replacing anything.
-3. Stop `app` before replacing its database with the compatible snapshot.
-   Do not pair the snapshot with the newer database's `-wal` or `-shm` files.
+   board in a separate directory. Use your app's URL if running outside Docker.
+   Keep both copies. If verification fails, stop here before replacing anything.
+3. Stop `app` before replacing `/data/board.db` (or `board.db` in your
+   local data directory) with the compatible snapshot. Remove any remaining
+   `board.db-wal` and `board.db-shm` sidecars from the newer database while
+   the app is stopped.
 
-The older app sees the board as of the restored snapshot. Keep the newer backup
-separate; restoring either file does not merge the two sets of edits.
+Each restore replaces the board with that snapshot's state. Keep automatic
+deployment paused while running the older version.
 
-Roll back by pointing the same loop at the previous commit:
+Once the required snapshot is in place, rebuild from the previous commit in Docker:
 
 ```bash
 git checkout <previous-sha>          # `git log --oneline` to find it
@@ -216,8 +222,8 @@ docker compose up -d --build
 
 Worth knowing:
 
-- **Your data survives.** The named volumes aren't touched by a rebuild, so
-  boards and uploads carry across deploys and rollbacks. Never use
+- **Rebuilds reuse the named volumes.** Boards and uploads carry across
+  deploys. Follow [Roll back](#roll-back) when restoring board data. Never use
   `docker compose down -v` to deploy — that deletes them.
 - **Most rebuilds are fast.** `npm ci` is a cached layer keyed on
   `package.json` / `package-lock.json`; only dependency changes trigger the slow
@@ -230,10 +236,7 @@ Worth knowing:
   running container and restarts the backend on `server.js` / `routes.js` /
   `db.js` edits. After changing an unwatched backend module such as
   `tasklist.js`, rebuild `app` with `docker compose up -d --build app` before
-  resuming watch. When upgrading across the [R6 move-history change](focus-redesign.md#decisions)
-  with the `voice` profile active, stop watch before changing revisions. Run
-  the full `docker compose up -d --build` to upgrade `app` and `ranker` together
-  before resuming watch. After an edit to `public/js/editor.js`
+  resuming watch. After an edit to `public/js/editor.js`
   has synced, run `docker compose restart app` to regenerate the editor bundle.
   Changes live only in that container until you commit and rebuild.
 
@@ -310,12 +313,8 @@ sudo systemctl start milaclone-deploy          # deploy now, don't wait for the 
   sudo systemctl start milaclone-deploy.timer   # resume
   ```
 
-- **Rollback:** pause the timer and follow [Roll back](#roll-back). A revert PR
-  can deploy automatically only if it does not take the app back across a
-  database format change. Pause automatic deployment and let any active deploy
-  finish before merging a revert that crosses one. Restore a compatible
-  snapshot before starting older code. Keep automatic deployment paused while
-  using the older version.
+- **Rollback:** follow [Roll back](#roll-back) before merging a revert that
+  crosses a database format change.
 - **Turn it off:** `sudo systemctl disable --now milaclone-deploy.timer`.
 
 ### Optional: a notification on your phone

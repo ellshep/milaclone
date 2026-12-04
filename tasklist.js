@@ -95,8 +95,8 @@ function upgradeTaskMove(t, listId) {
 
 // `statusAt` and `statusReason` belong to the server: a write that changes a
 // task's status stamps `statusAt` with now and drops the reason; any other
-// write keeps the stored ones, whatever the client sent. Also drops the old
-// move keys on to-do writes. `before` is the stored list; a missing task was open.
+// write keeps the stored ones, whatever the client sent. Board writes also
+// preserve stored move history. Treat a task missing from the stored list as open.
 function stampStatus(tasks, before, now) {
   const prev = new Map(before.filter(isObj).map(t => [t.id, t]));
   return tasks.map(t => {
