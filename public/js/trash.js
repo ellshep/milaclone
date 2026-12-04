@@ -52,16 +52,18 @@ function row(entry) {
 }
 
 let loadSeq = 0;
+let appliedLoadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
   const r = await api.trash({ deferCache: true });
-  if (seq !== loadSeq) return;
-  if (!r) {
-    toast('Could not load the trash — check your connection');
+  if (seq < appliedLoadSeq || !el('trashDialog').open) return;
+  if (!Array.isArray(r?.items)) {
+    if (seq === loadSeq) toast('Could not load the trash — check your connection');
     return;
   }
+  appliedLoadSeq = seq;
   acceptCachedRead(r);
-  const items = r.items || [];
+  const { items } = r;
   el('trashList').replaceChildren(...items.map(row));
   el('trashEmptyNote').hidden = items.length > 0;
   el('trashEmpty').disabled = items.length === 0;

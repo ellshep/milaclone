@@ -53,6 +53,41 @@ for (const move of ['a direct move in a capped snapshot', 'two moves between sna
   });
 }
 
+test('Focus names a Done rejection after Refresh removes the attempted task', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let tasks = [rent, books];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  const rejecting = Promise.withResolvers();
+  await page.route(`**/api/focus/${rent.id}/done`, route => rejecting.resolve(route));
+  await page.goto('/focus');
+
+  const refreshing = [Promise.withResolvers(), Promise.withResolvers()];
+  let reads = 0;
+  await page.route(focusRead, route => refreshing[reads++].resolve(route), { times: 2 });
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  const rentRing = page.getByRole('button', { name: `Hold to finish: ${rent.text}` });
+  await expect(rentRing).toBeVisible();
+  await refresh.click();
+  const read = await refreshing[0].promise;
+  await refresh.click();
+  const delayed = await refreshing[1].promise;
+  await rentRing.evaluate(button => button.click());
+  const done = await rejecting.promise;
+
+  tasks = [books];
+  await read.fulfill({ json: { tasks } });
+  await expect(rentRing).toHaveCount(0);
+  await done.fulfill({ status: 404, json: { error: 'Task already done' } });
+  const warning = page.getByText(`${rent.text} — Couldn't mark it done. Try again.`);
+  await expect(warning).toBeVisible();
+  const renamed = { ...books, text: 'Return books tomorrow' };
+  await delayed.fulfill({ json: { tasks: [renamed] } });
+  await expect(page.locator('#three .title')).toHaveText([renamed.text]);
+  await expect(warning).toBeVisible();
+  await refresh.click();
+  await expect(warning).toHaveCount(0);
+});
+
 async function holdReorderDuringResetRecovery(page) {
   await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, milk, rent, laundry] } }));
   await page.goto('/focus#list');
@@ -89,7 +124,15 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
   test(`Focus displays a confirmed order after a later ${action} rejects`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const { body, recovery, outcomes, committed } = await holdReorderDuringResetRecovery(page);
-    await page.route(focusRead, route => route.fulfill({ ...unavailable, headers: outcomes[1].headers }), { times: 1 });
+    let extraReads = 0;
+    await page.route(
+      focusRead,
+      route => {
+        extraReads++;
+        return route.fulfill({ ...unavailable, headers: outcomes[1].headers });
+      },
+      { times: 1 }
+    );
     const rejecting = Promise.withResolvers();
     const doneTask = action === 'Done' ? milk : action === 'Done on Rent' ? rent : null;
     const message = doneTask ? "Couldn't mark it done. Try again." : "Couldn't save the new order. Try again.";
@@ -110,7 +153,7 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
     if (doneTask === rent) await laterAction.abort('failed');
     else await laterAction.fulfill({ status: 400, json: { error: 'Action rejected' } });
     await expect(warning).toBeVisible();
-    await outcomes[1].handled;
+    if (doneTask) await outcomes[1].handled;
     body.release();
     await body.settled;
 
@@ -119,7 +162,10 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
     if (!doneTask) expected.push(rent.text);
     await expect(page.locator(titles)).toHaveText(expected);
     await expect(warning).toBeVisible();
-    if (!doneTask) await expect(rentRow).toBeFocused();
+    if (!doneTask) {
+      await expect(rentRow).toBeFocused();
+      expect(extraReads).toBe(0);
+    }
     if (doneTask === rent) {
       const namedWarning = page.getByText(`${rent.text} — ${message}`);
       await expect(namedWarning).toBeVisible();

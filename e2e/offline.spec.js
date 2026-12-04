@@ -45,7 +45,9 @@ test('an offline note edit saves after reconnecting without a connection toast',
   await context.setOffline(false);
   expect((await (await saved).json()).data.text).toBe('Pick up the library books on Friday');
   await expect(banner(page)).toBeHidden();
-  expect((await toastMessages.jsonValue()).join('\n')).not.toMatch(/check your connection|still can't save/i);
+  expect((await toastMessages.jsonValue()).join('\n')).not.toMatch(
+    /check your connection|still can't save|could not confirm the change was saved/i
+  );
 });
 
 test('a 503 save shows the banner until its retry reaches the server', async ({ page }) => {

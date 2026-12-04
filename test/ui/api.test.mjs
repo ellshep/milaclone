@@ -119,14 +119,15 @@ describe.each(Object.keys(calls))('api.%s', name => {
   });
 
   it.each([
-    ['offline', null, ''],
-    ['503', null, ''],
+    ['offline', null, 'Could not confirm the change was saved'],
+    ['503', null, 'Could not confirm the change was saved'],
     ['400', false, 'Could not save — the server rejected the change'],
     ['404', false, 'Could not save — the server rejected the change'],
   ])('resolves %s to %s with the right toast behavior (#243)', async (reply, expected, toast) => {
     vi.stubGlobal('fetch', replies[reply]);
     await expect(calls[name]()).resolves.toBe(expected);
     expect(toastText()).toBe(toast);
+    if (expected === null) expect(bannerText()).toMatch(/^Offline/);
   });
 
   it('resolves to the server reply on 200', async () => {

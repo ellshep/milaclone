@@ -2,7 +2,6 @@
 
 // #160: creating or deleting a card while offline, or when the server refuses,
 // leaves the board consistent (no thrown error or `{ error }` card).
-// #243: connection failures use the banner; the rejection still uses a toast.
 
 const { test, expect } = require('@playwright/test');
 const { freshCanvas, place } = require('./helpers');
@@ -37,7 +36,7 @@ test('placing a note offline adds no card', async ({ page }) => {
   await page.mouse.click(600, 400);
   await expect(page.locator('#offline-banner')).toBeVisible();
   await expect(page.locator('#world .item')).toHaveCount(0);
-  await expect(page.locator('#toast')).not.toContainText('check your connection');
+  await expect(page.locator('#toast')).toHaveText('Could not confirm the change was saved');
   expect(errors).toEqual([]);
 });
 
@@ -55,7 +54,7 @@ test('deleting a card offline keeps it and does not say it moved to trash', asyn
   await expect(page.locator('#offline-banner')).toBeHidden();
   await page.keyboard.press('Delete');
   await expect(page.locator('#offline-banner')).toBeVisible();
-  await expect(page.locator('#toast')).not.toContainText(/Moved to trash|check your connection/);
+  await expect(page.locator('#toast')).toHaveText('Could not confirm the change was saved');
   await expect(card).toBeVisible();
   expect((await api(page, 'GET', '/api/canvas/' + canvasId)).items.map(i => i.id)).toEqual([img.id]);
   expect(errors).toEqual([]);

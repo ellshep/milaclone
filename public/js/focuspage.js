@@ -130,9 +130,9 @@ function showList(view, request, { batch, reconciling = false }) {
   }
   const failed = [...doneFailures.values()];
   doneFailures.clear();
-  for (const row of failed) {
-    const task = currentDoneRow(row);
-    if (task) doneFailures.set(ringKey(task), task);
+  for (const { row, request: rejectedAt } of failed) {
+    const task = currentDoneRow(row) ?? (request <= rejectedAt ? row : null);
+    if (task) doneFailures.set(ringKey(task), { row: task, request: rejectedAt });
   }
   appliedListRequest = request;
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
@@ -175,7 +175,6 @@ async function load({ reconciling = false } = {}) {
 }
 
 function markOverlappingOrders() {
-  reconcileOrder = true;
   for (const write of orderWrites) if (!write.committedAt) write.unordered = true;
 }
 
@@ -235,7 +234,7 @@ function renderDoneFailures() {
   const shown = mode() === 'three' ? tasks.slice(0, 3).map(ringKey) : [];
   doneErrorsEl.textContent = [...doneFailures]
     .filter(([key]) => !shown.includes(key))
-    .map(([, task]) => `${task.text} — ${DONE_REJECTED}`)
+    .map(([, { row }]) => `${row.text} — ${DONE_REJECTED}`)
     .join(' ');
   doneErrorsEl.hidden = !doneErrorsEl.textContent;
 }
@@ -280,7 +279,10 @@ async function finish(li) {
     id,
     tasks.find(task => ringKey(task) === key)
   );
-  if (orderWrites.size) markOverlappingOrders();
+  if (orderWrites.size) {
+    reconcileOrder = true;
+    markOverlappingOrders();
+  }
   writingDone++;
   const cheer = pause(CHEER_MS);
   const epoch = connectionEpoch();
@@ -307,12 +309,12 @@ async function finish(li) {
     const failed = row && (currentDoneRow(row) ?? row);
     if (failed) {
       const failedKey = ringKey(failed);
-      doneFailures.set(failedKey, failed);
+      doneFailures.set(failedKey, { row: failed, request: listRequest });
       threeEl.querySelector(`[data-key="${CSS.escape(failedKey)}"] .meta`)?.replaceWith(meta(failed));
     }
     renderDoneFailures();
   } else {
-    for (const [key, task] of doneFailures) if (task.id === id) doneFailures.delete(key);
+    for (const [key, { row }] of doneFailures) if (row.id === id) doneFailures.delete(key);
     tasks = tasks.filter(t => t.id !== id);
     render();
   }
@@ -366,26 +368,28 @@ function renderList() {
 async function saveOrder(ids) {
   const unconfirmed = hasUnconfirmedOrder();
   const batch = unconfirmed ? orderBatch : ++orderBatch;
-  if (orderWrites.size || writingDone) markOverlappingOrders();
+  const overlaps = orderWrites.size > 0 || writingDone > 0;
+  if (overlaps) markOverlappingOrders();
   const write = { batch, committedAt: 0, unordered: unconfirmed || writingDone > 0 };
   orderWrites.add(write);
   const epoch = connectionEpoch();
   let replacingRecovery = false;
+  let response;
   try {
-    const r = await fetch('/api/focus/order', {
+    response = await fetch('/api/focus/order', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids }),
     });
-    if (!r.ok) throw new Error(String(r.status));
+    if (!response.ok) throw new Error(String(response.status));
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
     write.committedAt = listCutoff;
     committedOrder = write;
     lastListSuccess = listCutoff;
-    reconcileOrder ||= recoveringOrder !== null;
+    reconcileOrder ||= overlaps || write.unordered || recoveringOrder !== null;
     recoveringOrder = null;
-    const body = r.json().then(view => {
+    const body = response.json().then(view => {
       setOnline(epoch, cutoff);
       return view;
     });
@@ -400,8 +404,10 @@ async function saveOrder(ids) {
   } catch {
     if (write.committedAt) return;
     orderWrites.delete(write);
-    // A read started before this rejection cannot replace its recovery read.
-    if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
+    const status = response?.status;
+    const rejected = status >= 400 && status < 500 && status !== 408 && status !== 429;
+    if (reconcileOrder || reconciliationRequest || overlaps || write.unordered)
+      reconcileOrder ||= !reconciliationRequest || !rejected;
     else await load();
     showOrderRejection(batch);
     refreshAfterOverlappingWrites();

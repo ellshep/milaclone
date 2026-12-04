@@ -202,15 +202,13 @@ test('Focus keeps a rejected reorder visible across mode changes during Reset re
     return route.fulfill({ status: 400, json: { error: 'Invalid order' } });
   });
   const recovering = Promise.withResolvers();
-  const replacing = Promise.withResolvers();
-  const [replacement] = await watchFocusRead(page);
+  const readCount = await countFocusReads(page);
   await page.route(focusRead, route => recovering.resolve(route), { times: 1 });
 
   await reset.click();
-  const staleRead = await recovering.promise;
-  await page.route(focusRead, route => replacing.resolve(route), { times: 1 });
+  const recovery = await recovering.promise;
+  await page.route(focusRead, route => route.fulfill(unavailable), { times: 1 });
   await page.getByRole('listitem').filter({ hasText: rent.text }).press('Alt+ArrowUp');
-  const replacementRead = await replacing.promise;
   const warning = page.getByText("Couldn't save the new order. Try again.");
   await expect(warning).toBeVisible();
   await page.getByRole('link', { name: 'Three' }).click();
@@ -218,14 +216,14 @@ test('Focus keeps a rejected reorder visible across mode changes during Reset re
   await expect(warning).toBeVisible();
 
   const committed = { tasks: [rent, { ...books, tier: 'queue' }] };
-  await staleRead.fulfill({ json: committed });
-  await replacementRead.fulfill({ ...unavailable, headers: replacement.headers });
-  await replacement.handled;
+  await recovery.fulfill({ json: committed });
+  await expect(page.locator('#three .title')).toHaveText([rent.text, books.text]);
   await page.getByRole('link', { name: 'List' }).click();
   const titles = page.locator('#list .row-title');
-  await expect(titles).toHaveText([books.text, rent.text]);
+  await expect(titles).toHaveText([rent.text, books.text]);
   await expect(warning).toBeVisible();
-  await expect(page.getByText("Couldn't refresh the saved order. Use Refresh to try again.")).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reset order' })).toBeHidden();
+  expect(await readCount()).toBe(1);
 
   await page.route(focusRead, route => route.fulfill({ json: committed }), { times: 1 });
   await page.getByRole('button', { name: 'Refresh' }).click();

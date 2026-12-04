@@ -127,14 +127,19 @@ function normTask(t) {
 }
 
 let loadSeq = 0;
+let appliedLoadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const r = await api.todos({ deferCache: true });
-  if (seq !== loadSeq) return;
-  qn.rootCanvasId = r.rootCanvasId;
-  if (saves.pending()) return; // a local edit is still in flight — keep ours
+  const r = await api.todos({ deferCache: true }).catch(() => null);
+  if (seq < appliedLoadSeq || saves.pending()) return; // a local edit is still in flight — keep ours
+  if (!r) {
+    if (!qn.loaded && seq === loadSeq) toast('Could not load your lists');
+    return;
+  }
+  appliedLoadSeq = seq;
   acceptCachedRead(r);
-  qn.lists = (r.lists || []).map(l => ({
+  qn.rootCanvasId = r.rootCanvasId;
+  qn.lists = r.lists.map(l => ({
     id: l.id,
     canvasId: l.canvasId,
     canvasTitle: l.canvasTitle,
@@ -144,7 +149,7 @@ async function load() {
     tasks: (l.tasks || []).map(normTask),
     createdAt: l.createdAt,
   }));
-  for (const l of r.lists || []) saves.track(l.id, l.tasks);
+  for (const l of r.lists) saves.track(l.id, l.tasks);
   qn.loaded = true;
   updateBadge();
   render();
@@ -180,7 +185,7 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') saves.flush(undefined, { keepalive: true });
   else if (qn.loaded) {
     await saves.flush();
-    load().catch(() => {});
+    void load();
   }
 });
 window.addEventListener('pagehide', () => saves.flush(undefined, { keepalive: true }));
@@ -261,30 +266,19 @@ function syncPhoneBtn() {
   btn.setAttribute('aria-expanded', qn.open && qn.desk ? 'true' : 'false');
 }
 
-function updateBadge() {
+function updateBadge(n = qn.lists.length) {
   const badge = el('phoneNotesBadge');
   if (!badge) return;
-  const n = qn.lists.length;
   badge.textContent = String(n);
   badge.hidden = n === 0;
 }
 
 async function refreshBadge() {
-  if (qn.loaded) {
-    updateBadge();
-    return;
-  }
-  try {
-    const r = await api.todos({ deferCache: true });
-    const badge = el('phoneNotesBadge');
-    if (!badge || qn.loaded) return;
-    acceptCachedRead(r);
-    const n = (r.lists || []).length;
-    badge.textContent = String(n);
-    badge.hidden = n === 0;
-  } catch {
-    /* badge is decorative */
-  }
+  if (qn.loaded) return updateBadge();
+  const r = await api.todos({ deferCache: true }).catch(() => null);
+  if (!r || qn.loaded || !el('phoneNotesBadge')) return;
+  acceptCachedRead(r);
+  updateBadge(r.lists.length);
 }
 
 export function openQuickNotes(opts) {
@@ -300,9 +294,7 @@ export function openQuickNotes(opts) {
   if (qn.desk) placeDeskPanel();
   syncPhoneBtn();
   render(); // paint the cached lists…
-  load().catch(() => {
-    if (!qn.loaded) toast('Could not load your lists');
-  }); // …then refresh
+  void load(); // …then refresh
 }
 
 function closeQuickNotes() {

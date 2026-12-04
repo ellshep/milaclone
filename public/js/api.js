@@ -1,7 +1,7 @@
 'use strict';
 
 import { toast } from './util.js';
-import { connectionEpoch, isOffline, readJSON, setOffline, setOnline } from './connection.js';
+import { connectionEpoch, readJSON, setOffline, setOnline } from './connection.js';
 
 const json = (method, body) => ({
   method,
@@ -32,7 +32,7 @@ async function write(url, init, { queued = false } = {}) {
     /* unreachable or invalid response: reported below */
   }
   setOffline(epoch);
-  if (!queued && !isOffline()) toast('Could not confirm the change was saved');
+  if (!queued) toast('Could not confirm the change was saved');
   return null;
 }
 
@@ -77,8 +77,9 @@ export const api = {
     }
   },
   async todos(options) {
-    const view = await readJSON('/api/todos', options);
-    for (const list of view.lists || []) normalizeReadTasks(list);
+    const view = await readJSON('/api/todos', { ...options, requireOk: true });
+    if (!Array.isArray(view?.lists)) return null;
+    for (const list of view.lists) normalizeReadTasks(list);
     return view;
   },
   patchCanvas(id, body) {
