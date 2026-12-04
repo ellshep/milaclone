@@ -28,7 +28,14 @@
 const clone = v => JSON.parse(JSON.stringify(v));
 // Server-owned fields don't affect the display. Include the retired move keys
 // so a reply can drop them from a task loaded from the offline cache.
-const taskMetadata = ['statusAt', 'statusReason', 'moved', 'movedFrom', 'movedAt', 'movedBy', 'moveReason'];
+const moveMetadata = ['moved', 'movedFrom', 'movedAt', 'movedBy', 'moveReason'];
+const taskMetadata = ['statusAt', 'statusReason', ...moveMetadata];
+const forSave = tasks =>
+  tasks.map(task => {
+    const fields = { ...task };
+    for (const key of moveMetadata) delete fields[key];
+    return fields;
+  });
 const taskFields = task =>
   Object.keys(task)
     .filter(key => !taskMetadata.includes(key))
@@ -116,7 +123,11 @@ export function createSaveQueue({ send, delay, current, onSaved = () => {}, retr
     timers.delete(id);
     refreshStale(id, patch);
     const body = { data: patch };
-    if (patch.tasks) body.baseTasks = bases.get(id) || [];
+    // Move history belongs to the server; don't spend the keepalive budget on it.
+    if (patch.tasks) {
+      body.data = { ...patch, tasks: forSave(patch.tasks) };
+      body.baseTasks = forSave(bases.get(id) || []);
+    }
     const sentTasks = patch.tasks && clone(patch.tasks); // surfaces edit the list in place after this
     inflight.set(id, (inflight.get(id) || 0) + 1);
     let saved;
