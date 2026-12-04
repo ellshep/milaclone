@@ -126,7 +126,7 @@ export function renameSelected() {
 // together (savequeue.js has the protocol: retries, task-list bases, merging).
 const items = new Map(); // id -> the card object last edited, for retries and refreshes
 const saves = createSaveQueue({
-  send: api.patch,
+  send: (id, body, keepalive) => api.patch(id, body, { keepalive, queued: true }),
   delay: 400,
   current: (id, key) => items.get(id)?.data[key],
   onSaved(id, saved, patch) {

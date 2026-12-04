@@ -175,6 +175,21 @@ describe('reloadView', () => {
     expect(state.cam).toEqual({ x: -300, y: 40, scale: 2 });
     VIEWS[HOME.canvas.id] = HOME;
   });
+
+  it('applies a pending board reload when a newer refresh fails', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    const delayed = Promise.withResolvers();
+    fetch.mockReturnValueOnce(delayed.promise);
+    const older = reloadView();
+    fetch.mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }));
+    await reloadView();
+    expect(state.view.items).toEqual(HOME.items);
+
+    delayed.resolve(Response.json({ ...HOME, items: [] }));
+    await older;
+    expect(state.view.items).toEqual([]);
+    expect(isOffline()).toBe(false);
+  });
 });
 
 describe('initNav', () => {

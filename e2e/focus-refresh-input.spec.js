@@ -238,6 +238,49 @@ test('Focus clears a Done rejection when a different task with the same ID becom
   await expect(warning).toHaveCount(0);
 });
 
+test('Focus names a Done rejection after Refresh removes the attempted task', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  let tasks = [rent, books];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  const rejecting = Promise.withResolvers();
+  await page.route(`**/api/focus/${rent.id}/done`, route => rejecting.resolve(route));
+  await page.goto('/focus');
+
+  const refreshing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  const rentRing = page.getByRole('button', { name: `Hold to finish: ${rent.text}` });
+  await expect(rentRing).toBeVisible();
+  await refresh.click();
+  const read = await refreshing.promise;
+  await rentRing.evaluate(button => button.click());
+  const done = await rejecting.promise;
+
+  tasks = [books];
+  await read.fulfill({ json: { tasks } });
+  await expect(rentRing).toHaveCount(0);
+  await done.fulfill({ status: 404, json: { error: 'Task already done' } });
+  const warning = page.getByText(`${rent.text} — Couldn't mark it done. Try again.`);
+  await expect(warning).toBeVisible();
+  await refresh.click();
+  await expect(warning).toHaveCount(0);
+});
+
+test('Focus List keeps keyboard focus on the same list when task IDs repeat', async ({ page }) => {
+  const studioRent = { ...rent, listId: 'i_studio', listTitle: 'Studio', text: 'Pay studio rent' };
+  let tasks = [rent, studioRent];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus#list');
+  const row = page.locator('#list .row').filter({ hasText: studioRent.text });
+  await row.focus();
+  await expect(row).toBeFocused();
+
+  tasks = [{ ...rent, text: 'Pay home rent' }, studioRent];
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByText('Pay home rent')).toBeVisible();
+  await expect(row).toBeFocused();
+});
+
 test('Focus shows a pending Done rejection after a newer snapshot brings back its row', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent, books], counts: { open: 2 } } }));

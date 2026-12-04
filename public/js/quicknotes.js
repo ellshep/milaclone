@@ -154,7 +154,7 @@ async function load() {
 // (savequeue.js: retries, task-list bases); anything still queued is sent as
 // soon as the user closes a sheet or leaves Quick notes, so nothing is lost.
 const saves = createSaveQueue({
-  send: api.patch,
+  send: (id, body, keepalive) => api.patch(id, body, { keepalive, queued: true }),
   delay: 200,
   current: (id, key) => listById(id)?.[key],
   // The server merges task edits with changes made elsewhere (the canvas card,

@@ -224,7 +224,7 @@ function render() {
     deferredRingOrder = false;
   }
   if (m === 'list' && focused && !focused.isConnected) {
-    listEl.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`)?.focus({ preventScroll: true });
+    listEl.querySelector(`[data-key="${CSS.escape(focused.dataset.key)}"]`)?.focus({ preventScroll: true });
   } else if (m === 'three' && focused?.isConnected) focused.querySelector('.tab').focus({ preventScroll: true });
   if (interruptedDrag || holds.size() < held) refreshAfterOverlappingWrites();
 }
@@ -304,7 +304,7 @@ async function finish(li) {
   saving.delete(id);
   if (!ok) {
     li.classList.remove('charged');
-    const failed = row && currentDoneRow(row);
+    const failed = row && (currentDoneRow(row) ?? row);
     if (failed) {
       const failedKey = ringKey(failed);
       doneFailures.set(failedKey, failed);
@@ -341,6 +341,7 @@ function renderList() {
   const rows = presentation.map((task, i) => {
     const li = el('li', 'row ' + task.tier);
     li.dataset.id = task.id;
+    li.dataset.key = ringKey(task);
     if (i === 2) li.classList.add('cut');
     const grip = el('span', 'grip');
     if (!isFixed(task)) {

@@ -1,7 +1,7 @@
 'use strict';
 
 import { toast } from './util.js';
-import { connectionEpoch, readJSON, setOffline, setOnline } from './connection.js';
+import { connectionEpoch, isOffline, readJSON, setOffline, setOnline } from './connection.js';
 
 const json = (method, body) => ({
   method,
@@ -14,7 +14,7 @@ const json = (method, body) => ({
 // retried (offline, timeout, rate limit, server error); false when the server
 // rejected it (any other 4xx, e.g. the card was deleted elsewhere).
 const RETRYABLE = new Set([408, 429]);
-async function write(url, init) {
+async function write(url, init, { queued = false } = {}) {
   const epoch = connectionEpoch();
   try {
     const r = await fetch(url, init);
@@ -32,6 +32,7 @@ async function write(url, init) {
     /* unreachable or invalid response: reported below */
   }
   setOffline(epoch);
+  if (!queued && !isOffline()) toast('Could not confirm the change was saved');
   return null;
 }
 
@@ -87,13 +88,14 @@ export const api = {
     return write('/api/item', json('POST', body));
   },
   // `keepalive` lets a save started while the page is closing still reach the server.
-  patch(id, body, keepalive = false) {
+  patch(id, body, options = {}) {
+    const { keepalive = false } = options;
     const init = json('PATCH', body);
     const size = keepalive ? utf8.encode(init.body).length : 0;
     init.keepalive = keepalive && keepaliveBytes + size < KEEPALIVE_MAX;
-    if (!init.keepalive) return write('/api/item/' + id, init);
+    if (!init.keepalive) return write('/api/item/' + id, init, options);
     keepaliveBytes += size;
-    return write('/api/item/' + id, init).finally(() => (keepaliveBytes -= size));
+    return write('/api/item/' + id, init, options).finally(() => (keepaliveBytes -= size));
   },
   patchMany(updates) {
     return write('/api/items', json('PATCH', { updates }));

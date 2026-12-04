@@ -86,23 +86,29 @@ it('an upload with an interrupted body rejects and leaves the existing banner vi
   expect(bannerText()).toBe('');
 });
 
-it('returns a late PATCH failure for the queue to retry without undoing a newer recovery', async () => {
-  let respond;
+it.each([
+  ['queued edit', () => api.patch('i_1', { data: { text: 'Keep this edit' } }, { queued: true }), ''],
+  ['one-shot create', calls.create, 'Could not confirm the change was saved'],
+  ['one-shot patch', () => api.patch('i_1', { data: { locked: true } }), 'Could not confirm the change was saved'],
+])('reports a late failure for a %s without undoing a newer recovery', async (_name, save, toast) => {
+  const delayed = Promise.withResolvers();
   vi.stubGlobal(
     'fetch',
     vi
       .fn()
-      .mockReturnValueOnce(new Promise(resolve => (respond = resolve)))
+      .mockReturnValueOnce(delayed.promise)
       .mockResolvedValueOnce(Response.json({ rootCanvasId: 'home' }))
   );
+  document.getElementById('toast').textContent = '';
   window.dispatchEvent(new Event('offline'));
-  const pending = api.patch('i_1', { data: { text: 'Keep this edit' } });
+  const pending = save();
   await expect(api.root()).resolves.toEqual({ rootCanvasId: 'home' });
   expect(bannerText()).toBe('');
 
-  respond(Response.json({ error: 'busy' }, { status: 503 }));
+  delayed.resolve(Response.json({ error: 'busy' }, { status: 503 }));
   await expect(pending).resolves.toBeNull();
   expect(bannerText()).toBe('');
+  expect(toastText()).toBe(toast);
 });
 
 describe.each(Object.keys(calls))('api.%s', name => {
