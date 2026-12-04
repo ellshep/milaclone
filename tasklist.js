@@ -80,9 +80,13 @@ const LEGACY_MOVE_KEYS = ['movedFrom', 'movedAt', 'movedBy', 'moveReason'];
 // Only the flat keys held server-owned move history before the upgrade.
 // The four null defaults from an old Quick notes save are not a move.
 function upgradeTaskMove(t) {
-  if (!isObj(t) || !LEGACY_MOVE_KEYS.some(k => Object.hasOwn(t, k))) return t;
+  if (!isObj(t)) return t;
+  const hasLegacy = LEGACY_MOVE_KEYS.some(k => Object.hasOwn(t, k));
+  if (!hasLegacy && t.moved == null) return t;
   const { movedFrom: from, movedAt: at, movedBy: by, moveReason: reason, ...rest } = t;
-  return { ...rest, moved: normMove({ from, at, by, reason }) };
+  if (hasLegacy) rest.moved = normMove({ from, at, by, reason });
+  else delete rest.moved;
+  return rest;
 }
 
 // `statusAt` and `statusReason` belong to the server: a write that changes a

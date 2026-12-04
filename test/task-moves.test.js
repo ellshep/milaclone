@@ -11,25 +11,22 @@ const Database = require('better-sqlite3');
 const read = (db, id) => db.prepare('SELECT data, trashedBy FROM items WHERE id = ?').get(id);
 
 // #124: on boot, fold the four old keys in both live and trashed lists.
-// Leave tasks without those keys alone and back up only on a boot that rewrites rows.
-test('#124 boot keeps the latest move in live and trashed lists, with a pre-move snapshot', t => {
+// Use only moves the old app recorded, so imported fields do not change filing eligibility.
+// Snapshot the old data and preserve new moves across later boots.
+test('#124 first upgrade preserves recorded moves and backs up imported move fields', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'milaclone-moves-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const dbPath = path.join(dir, 'board.db');
-  const boot = () =>
-    execFileSync(process.execPath, ['-e', "require('./db').db.close()"], {
+  const boot = (script = '') =>
+    execFileSync(process.execPath, ['-e', `const store = require('./db'); ${script}\nstore.db.close()`], {
       cwd: path.join(__dirname, '..'),
       env: { ...process.env, DATA_DIR: dir },
     });
   const snapshots = () => fs.readdirSync(dir).filter(name => name.startsWith('board.pre-moves-'));
   const at = Date.parse('2026-11-20T09:30:00Z');
   const untouched = { id: 't_pickup', text: 'Pick up the repaired jacket', status: 'open' };
-  const existing = {
-    id: 't_renew',
-    text: 'Renew library card',
-    status: 'open',
-    moved: { from: 'i_inbox', at, by: 'api', reason: null },
-  };
+  const imported = { id: 't_renew', text: 'Renew library card', status: 'open' };
+  const oldImport = { ...imported, moved: { from: 'i_library', at, by: 'api', reason: 'Before the trip' } };
   const old = {
     id: 't_parcel',
     text: 'Post the parcel',
@@ -58,7 +55,7 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
     movedBy: 'api',
     moveReason: null,
   };
-  const inbox = [
+  const returns = [
     { id: 't_partial', text: 'Buy stamps', movedFrom: 'i_errands', movedBy: 'api' },
     // An older import could carry an extra `moved` field. The pre-upgrade
     // server wrote only the flat fields when the owner returned this task.
@@ -76,12 +73,15 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
   boot();
   assert.deepEqual(snapshots(), [], 'a fresh database needs no snapshot');
   const seed = new Database(dbPath);
+  // Keep the schema created at boot but start the fixture without any migration markers.
+  seed.prepare("DELETE FROM meta WHERE key <> 'rootCanvasId'").run();
   const insert = seed.prepare(`INSERT INTO items (id, canvasId, type, x, y, w, z, data, createdAt, trashedBy)
     VALUES (?, (SELECT value FROM meta WHERE key = 'rootCanvasId'), 'todo', 0, 0, 240, 0, ?, ?, ?)`);
   insert.run('i_errands', JSON.stringify({ title: 'Errands', tasks: [old, untouched, legacyNulls] }), at, null);
   insert.run('i_garden', JSON.stringify({ title: 'Garden', tasks: [trashed] }), at, 'i_garden');
-  insert.run('i_library', JSON.stringify({ title: 'Library', tasks: [existing] }, null, 2), at, null);
-  insert.run('i_inbox', JSON.stringify({ title: 'Inbox', tasks: inbox }), at, null);
+  insert.run('i_library', JSON.stringify({ title: 'Library', tasks: [] }, null, 2), at, null);
+  insert.run('i_inbox', JSON.stringify({ title: 'Inbox', tasks: [oldImport] }), at, null);
+  insert.run('i_returns', JSON.stringify({ title: 'Returns', tasks: returns }), at, null);
   const library = read(seed, 'i_library');
   seed.close();
 
@@ -93,7 +93,8 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
   try {
     assert.deepEqual(JSON.parse(read(backup, 'i_errands').data).tasks, [old, untouched, legacyNulls]);
     assert.deepEqual(JSON.parse(read(backup, 'i_garden').data).tasks, [trashed]);
-    assert.deepEqual(JSON.parse(read(backup, 'i_inbox').data).tasks, inbox);
+    assert.deepEqual(JSON.parse(read(backup, 'i_inbox').data).tasks, [oldImport]);
+    assert.deepEqual(JSON.parse(read(backup, 'i_returns').data).tasks, returns);
   } finally {
     backup.close();
   }
@@ -124,8 +125,9 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
         moved: { from: 'i_inbox', at, by: 'api', reason: null },
       },
     ]);
-    assert.deepEqual(read(db, 'i_library'), library, 'a list without old keys is not rewritten');
-    assert.deepEqual(JSON.parse(read(db, 'i_inbox').data).tasks, [
+    assert.deepEqual(read(db, 'i_library'), library, 'a list without move fields is not rewritten');
+    assert.deepEqual(JSON.parse(read(db, 'i_inbox').data).tasks, [imported], 'the import did not record a move');
+    assert.deepEqual(JSON.parse(read(db, 'i_returns').data).tasks, [
       { id: 't_partial', text: 'Buy stamps', moved: { from: 'i_errands', at: null, by: 'api', reason: null } },
       {
         id: 't_returned',
@@ -137,6 +139,22 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
     db.close();
   }
 
+  boot(`
+    const { moveTask } = require('./tasklist');
+    const inbox = store.rowToItem(store.stmt.getItem.get('i_inbox'));
+    const library = store.rowToItem(store.stmt.getItem.get('i_library'));
+    moveTask(inbox, library, inbox.data.tasks[0], 'ranker', 'Library errand', ${at + 2000});
+    store.saveItem(inbox);
+    store.saveItem(library);
+  `);
   boot();
-  assert.deepEqual(snapshots(), [snapshot], 'no snapshot once the old keys are gone');
+  const restarted = new Database(dbPath, { readonly: true });
+  try {
+    assert.deepEqual(JSON.parse(read(restarted, 'i_library').data).tasks, [
+      { ...imported, moved: { from: 'i_inbox', at: at + 2000, by: 'ranker', reason: 'Library errand' } },
+    ]);
+  } finally {
+    restarted.close();
+  }
+  assert.deepEqual(snapshots(), [snapshot], 'a later restart does not re-migrate a new move');
 });
