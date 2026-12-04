@@ -46,7 +46,7 @@ const orderWrites = new Set();
 let orderBatch = 0;
 let committedOrderBatch = 0;
 let acceptedOrderBatch = 0;
-let rejectedOrderBatch = -1;
+let rejectedOrder = { batch: -1, request: 0 };
 let reconcileOrder = false;
 let reconciliationRequest = 0;
 let deferredList = null;
@@ -81,7 +81,9 @@ function showList(view, request, { batch = 0, reconciling = false } = {}) {
   tasks = view.tasks;
   loadFailed = false;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
-  render({ preserveActions: reconciling });
+  // An earlier Refresh can update the rows without dismissing newer feedback.
+  if (batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) rejectedOrder.batch = -1;
+  render({ preserveActions: reconciling, orderRejected: rejectedOrder.batch >= acceptedOrderBatch });
 }
 
 async function load({ reconciling = false, preserveList = false } = {}) {
@@ -125,7 +127,7 @@ function refreshAfterOverlappingWrites() {
   }
 }
 
-function render({ preserveActions = false } = {}) {
+function render({ preserveActions = false, orderRejected = false } = {}) {
   const m = mode();
   const focused = preserveActions && document.activeElement.closest('#list .row, #three .task');
   document.body.dataset.mode = m;
@@ -139,7 +141,7 @@ function render({ preserveActions = false } = {}) {
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed);
-  if (preserveActions && rejectedOrderBatch === acceptedOrderBatch) showMessage(ORDER_REJECTED);
+  if (orderRejected) showMessage(ORDER_REJECTED);
   else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
   else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
   if (m === 'three') renderThree(preserveActions);
@@ -322,8 +324,7 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
-  if (!orderWrites.size && !reconcileOrder) orderBatch++;
-  const batch = orderBatch;
+  const batch = !orderWrites.size && !reconcileOrder ? ++orderBatch : orderBatch;
   if (orderWrites.size || writingDone) markOverlappingOrders();
   const write = { committed: false };
   orderWrites.add(write);
@@ -357,8 +358,8 @@ async function saveOrder(ids) {
     // A read started before this rejection cannot replace its recovery read.
     if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
     else await load({ preserveList: write.committed });
-    if (batch >= acceptedOrderBatch) {
-      rejectedOrderBatch = Math.max(rejectedOrderBatch, batch);
+    if (batch >= Math.max(acceptedOrderBatch, rejectedOrder.batch)) {
+      rejectedOrder = { batch, request: listRequest };
       showMessage(ORDER_REJECTED);
     }
     refreshAfterOverlappingWrites();

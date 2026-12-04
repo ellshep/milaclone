@@ -145,6 +145,42 @@ test('a failed Focus refresh preserves the remaining task while Done is pending'
   await expect(titles).toHaveText([rent.text]);
 });
 
+test('a Focus refresh sent before an order rejection keeps that rejection visible', async ({ page }) => {
+  const reordered = [{ ...rent, tier: 'placed' }, books];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+
+  const resetting = Promise.withResolvers();
+  await page.route('**' + orderWrite, route => {
+    if (!route.request().postDataJSON().ids.length) return resetting.resolve(route);
+    return route.fulfill({ json: { tasks: reordered } });
+  });
+  const refreshing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  await reset.click();
+  const resetWrite = await resetting.promise;
+  const order = page.waitForResponse(response => response.url().endsWith(orderWrite));
+  await page.locator('#list .row', { hasText: rent.text }).press('Alt+ArrowUp');
+  await order;
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const read = await refreshing.promise;
+
+  const reconciliation = Promise.withResolvers();
+  await page.route(focusRead, route => reconciliation.resolve(route));
+  await resetWrite.fulfill({ status: 400, json: { error: 'Invalid order' } });
+  const reread = await reconciliation.promise;
+  const rejection = page.getByText("Couldn't save the new order. Try again.");
+  await expect(rejection).toBeVisible();
+
+  await read.fulfill({ json: { tasks: reordered } });
+  await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
+  await reread.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+  await expect(page.locator('#offline-banner')).toBeVisible();
+  await expect(rejection).toBeVisible();
+});
+
 test('a successful Focus reconciliation clears a prior batch’s order rejection', async ({ page }) => {
   const reordered = [{ ...rent, tier: 'placed' }, books];
   const resetOrder = [{ ...books, tier: 'queue' }, rent];
