@@ -399,7 +399,7 @@ textarea {
   background: radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 0);
   background-size: 22px 22px;
   background-color: var(--canvas-bg);
-  cursor: grab;
+  cursor: default;
 }
 #stage.panning {
   cursor: grabbing;
@@ -433,6 +433,9 @@ textarea {
     border-color 0.12s ease;
   display: flex;
   flex-direction: column;
+}
+:where(#stage:not(.armed, .panning)) .item {
+  cursor: grab;
 }
 .item.dragging {
   box-shadow: var(--card-shadow-hover);
