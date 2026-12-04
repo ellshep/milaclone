@@ -77,20 +77,12 @@ function upgradeTask(t) {
 
 const LEGACY_MOVE_KEYS = ['movedFrom', 'movedAt', 'movedBy', 'moveReason'];
 
-// Boot-time conversion only. A never-moved task can have four null defaults
-// from an old Quick notes save; those aren't a move.
-function upgradeTaskMove(t, listId) {
+// Only the flat keys held server-owned move history before the upgrade.
+// The four null defaults from an old Quick notes save are not a move.
+function upgradeTaskMove(t) {
   if (!isObj(t) || !LEGACY_MOVE_KEYS.some(k => Object.hasOwn(t, k))) return t;
   const { movedFrom: from, movedAt: at, movedBy: by, moveReason: reason, ...rest } = t;
-  const legacy = normMove({ from, at, by, reason });
-  const grouped = normMove(rest.moved);
-  // A move cannot end in its source list. When a legacy writer returned the
-  // task to that list during rollback, the current list proves the order even
-  // if a clock correction made the later move's timestamp smaller.
-  const returned =
-    grouped?.from === listId && legacy?.from && legacy.from !== listId && legacy.by && legacy.at !== null;
-  rest.moved = !grouped || returned || (legacy?.at ?? -Infinity) > (grouped.at ?? -Infinity) ? legacy : grouped;
-  return rest;
+  return { ...rest, moved: normMove({ from, at, by, reason }) };
 }
 
 // `statusAt` and `statusReason` belong to the server: a write that changes a

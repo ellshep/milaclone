@@ -337,7 +337,7 @@ function migrateRows(name, rows, fix) {
   db.prepare('VACUUM INTO ?').run(backup); // consistent snapshot, synchronous (unlike db.backup())
   const update = db.prepare('UPDATE items SET data = ? WHERE id = ?');
   db.transaction(() => {
-    for (const r of rows) update.run(JSON.stringify(fix(JSON.parse(r.data || '{}'), r.id)), r.id);
+    for (const r of rows) update.run(JSON.stringify(fix(JSON.parse(r.data || '{}'))), r.id);
   })();
   return backup;
 }
@@ -390,10 +390,7 @@ function migrateTaskMoves() {
             OR json_type(t.value, '$.movedBy') IS NOT NULL OR json_type(t.value, '$.moveReason') IS NOT NULL))`
     )
     .all();
-  return migrateRows('moves', rows, (data, listId) => ({
-    ...data,
-    tasks: data.tasks.map(t => upgradeTaskMove(t, listId)),
-  }));
+  return migrateRows('moves', rows, data => ({ ...data, tasks: data.tasks.map(upgradeTaskMove) }));
 }
 migrateTaskMoves();
 

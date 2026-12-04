@@ -24,7 +24,12 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
   const snapshots = () => fs.readdirSync(dir).filter(name => name.startsWith('board.pre-moves-'));
   const at = Date.parse('2026-11-20T09:30:00Z');
   const untouched = { id: 't_pickup', text: 'Pick up the repaired jacket', status: 'open' };
-  const existing = { id: 't_renew', text: 'Renew library card', status: 'open', moved: null };
+  const existing = {
+    id: 't_renew',
+    text: 'Renew library card',
+    status: 'open',
+    moved: { from: 'i_inbox', at, by: 'api', reason: null },
+  };
   const old = {
     id: 't_parcel',
     text: 'Post the parcel',
@@ -53,41 +58,16 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
     movedBy: 'api',
     moveReason: null,
   };
-  const groupedMove = { from: 'i_library', at, by: 'api', reason: 'Pick up with the other parcels' };
-  const mixed = [
-    {
-      id: 't_newer',
-      text: 'Return library books',
-      moved: groupedMove,
-      movedFrom: 'i_errands',
-      movedAt: at + 1,
-      movedBy: 'api',
-    },
-    {
-      id: 't_older',
-      text: 'Mail signed forms',
-      moved: groupedMove,
-      movedFrom: 'i_errands',
-      movedAt: at - 1,
-      movedBy: 'api',
-    },
-    {
-      id: 't_tied',
-      text: 'Collect passport photos',
-      moved: groupedMove,
-      movedFrom: 'i_errands',
-      movedAt: at,
-      movedBy: 'api',
-    },
-    { id: 't_partial', text: 'Buy stamps', moved: null, movedFrom: 'i_errands', movedBy: 'api' },
-    // A rollback to the old writer and a clock correction can both happen
-    // before the owner sends a filed task back to Inbox.
+  const inbox = [
+    { id: 't_partial', text: 'Buy stamps', movedFrom: 'i_errands', movedBy: 'api' },
+    // An older import could carry an extra `moved` field. The pre-upgrade
+    // server wrote only the flat fields when the owner returned this task.
     {
       id: 't_returned',
       text: 'Post the signed contract',
-      moved: { from: 'i_inbox', at, by: 'ranker', reason: 'Post office' },
+      moved: { from: 'i_library', at: at + 1000, by: 'ranker', reason: 'Post office' },
       movedFrom: 'i_errands',
-      movedAt: at - 1000,
+      movedAt: at,
       movedBy: 'api',
       moveReason: 'Wait for signature',
     },
@@ -101,7 +81,7 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
   insert.run('i_errands', JSON.stringify({ title: 'Errands', tasks: [old, untouched, legacyNulls] }), at, null);
   insert.run('i_garden', JSON.stringify({ title: 'Garden', tasks: [trashed] }), at, 'i_garden');
   insert.run('i_library', JSON.stringify({ title: 'Library', tasks: [existing] }, null, 2), at, null);
-  insert.run('i_inbox', JSON.stringify({ title: 'Inbox', tasks: mixed }), at, null);
+  insert.run('i_inbox', JSON.stringify({ title: 'Inbox', tasks: inbox }), at, null);
   const library = read(seed, 'i_library');
   seed.close();
 
@@ -113,7 +93,7 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
   try {
     assert.deepEqual(JSON.parse(read(backup, 'i_errands').data).tasks, [old, untouched, legacyNulls]);
     assert.deepEqual(JSON.parse(read(backup, 'i_garden').data).tasks, [trashed]);
-    assert.deepEqual(JSON.parse(read(backup, 'i_inbox').data).tasks, mixed);
+    assert.deepEqual(JSON.parse(read(backup, 'i_inbox').data).tasks, inbox);
   } finally {
     backup.close();
   }
@@ -146,18 +126,11 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
     ]);
     assert.deepEqual(read(db, 'i_library'), library, 'a list without old keys is not rewritten');
     assert.deepEqual(JSON.parse(read(db, 'i_inbox').data).tasks, [
-      {
-        id: 't_newer',
-        text: 'Return library books',
-        moved: { from: 'i_errands', at: at + 1, by: 'api', reason: null },
-      },
-      { id: 't_older', text: 'Mail signed forms', moved: groupedMove },
-      { id: 't_tied', text: 'Collect passport photos', moved: groupedMove },
       { id: 't_partial', text: 'Buy stamps', moved: { from: 'i_errands', at: null, by: 'api', reason: null } },
       {
         id: 't_returned',
         text: 'Post the signed contract',
-        moved: { from: 'i_errands', at: at - 1000, by: 'api', reason: 'Wait for signature' },
+        moved: { from: 'i_errands', at, by: 'api', reason: 'Wait for signature' },
       },
     ]);
   } finally {
