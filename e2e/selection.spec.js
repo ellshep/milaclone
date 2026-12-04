@@ -85,6 +85,22 @@ test('#225 empty canvas shows an arrow until Space is held or a pan starts', asy
   expect(await cursorAt(canvasX, pointerY + 30)).toBe('default');
 });
 
+test('#225 a file card in a locked column inherits the arrow cursor', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const column = await api(page, 'POST', '/api/item', { canvasId, type: 'column', data: { locked: true } });
+  const file = await api(page, 'POST', '/api/item', {
+    canvasId,
+    parentItemId: column.id,
+    type: 'file',
+    data: { name: 'nested.pdf' },
+  });
+  await page.reload();
+
+  const fileName = page.locator(`.item[data-id="${file.id}"] .fname`);
+  await fileName.hover();
+  await expect(fileName).toHaveCSS('cursor', 'default');
+});
+
 test('F3.1 shift-click adds and removes cards', async ({ page }) => {
   const { cards, card } = await threeCards(page);
   await card(cards[0]).click();
