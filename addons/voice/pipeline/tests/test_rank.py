@@ -172,15 +172,26 @@ def test_the_schema_asks_filing_only_for_inbox_candidates():
     tasks = [task("Seeds", "rest", inbox=True, moved=None), task("Ink", "rest"),
              task("Shears", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "api", "reason": None}),
              task("Compost", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "ranker", "reason": "Garden stock"})]
-    assert rank.candidates(tasks) == (1, 4)  # sent back through the API: never again
-    schema = rank.build_schema(("Garden",), rank.candidates(tasks))
-    assert schema["properties"]["tasks"] == rank.SCHEMA["properties"]["tasks"]  # ranking answers stay lean
+    candidates = rank.candidates(tasks)
+    assert candidates == (1, 4)  # sent back through the API: never again
+    schema = rank.build_schema(("Garden",), candidates)
     filing = schema["properties"]["filing"]["items"]["properties"]
     assert filing["n"]["enum"] == [1, 4] and filing["list"]["enum"] == ["Garden", None]
-    assert schema["required"] == ["tasks", "filing"]
-    assert rank.build_schema(("Garden",), ()) is rank.SCHEMA
-    many = [task(f"t{i}", "rest", inbox=True) for i in range(rank.FILE_CANDIDATES + 5)]
-    assert len(rank.candidates(many)) == rank.FILE_CANDIDATES
+    for response_schema, expected_fields in (
+        (schema, {"tasks", "filing"}),
+        (rank.build_schema(("Garden",), ()), {"tasks"}),
+        (rank.build_schema((), candidates), {"tasks"}),
+        (rank.build_schema(), {"tasks"}),
+    ):
+        properties = response_schema["properties"]
+        assert set(properties) == set(response_schema["required"]) == expected_fields
+        row = properties["tasks"]["items"]
+        assert set(row["properties"]) == set(row["required"]) == {"n", "score", "reason", "move"}
+
+
+def test_only_the_first_40_eligible_inbox_tasks_are_filing_candidates():
+    tasks = [task("ink", "rest")] + [task(f"t{i}", "rest", inbox=True) for i in range(45)]
+    assert rank.candidates(tasks) == tuple(range(2, 42))
 
 
 def test_filing_is_capped_per_night(monkeypatch):
@@ -198,7 +209,6 @@ def test_no_inbox_tasks_means_no_filing(monkeypatch):
     assert rank.run(FAKE, client, "one-tier", complete=complete) == 0
     assert client.list_reads == 0 and client.moves == [[]]
     assert "[Inbox]" not in prompts[0] and "Lists:" not in prompts[0]
-    assert rank.build_schema(()) is rank.SCHEMA
 
 
 def test_dry_run_prints_planned_moves(monkeypatch, capsys):
