@@ -163,3 +163,105 @@ test('controls appear on hover; the mode switch and refresh work', async ({ page
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(page.locator('#list .row', { hasText: 'Water the plants' })).toHaveCount(1);
 });
+
+const focusRead = '**/api/focus?limit=all';
+const orderWrite = '/api/focus/order';
+const books = { id: 'return-books', text: 'Return library books', listTitle: 'Library', tier: 'placed' };
+const rent = { id: 'pay-rent', text: 'Pay rent', listTitle: 'Home', tier: 'queue' };
+const milk = { id: 'buy-milk', text: 'Buy milk', listTitle: 'Home', tier: 'queue' };
+
+async function holdResponseBody(page, path) {
+  const reading = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.exposeFunction('holdFocusResponse', () => {
+    reading.resolve();
+    return release.promise;
+  });
+  await page.evaluate(path => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      const response = await fetch(url, init);
+      if (url === path && response.ok) {
+        const json = response.json.bind(response);
+        response.json = async () => {
+          await window.holdFocusResponse();
+          return json();
+        };
+      }
+      return response;
+    };
+  }, path);
+  return { reading: reading.promise, release: release.resolve };
+}
+
+test('a refresh started during an order response body keeps the committed list if it fails', async ({ page }) => {
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+  await page.route('**' + orderWrite, route => route.fulfill({ json: { tasks: [rent, { ...books, tier: 'queue' }] } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+  const body = await holdResponseBody(page, orderWrite);
+  await reset.click();
+  await body.reading;
+
+  const refresh = Promise.withResolvers();
+  await page.route(focusRead, route => refresh.resolve(route));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const read = await refresh.promise;
+  body.release();
+  await expect(reset).toBeHidden();
+  await read.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+
+  await expect(page.locator('#offline-banner')).toBeVisible();
+  await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
+});
+
+for (const when of ['during overlapping writes', 'during their reconciliation']) {
+  test(`Focus reconciles when Done commits ${when} with its body still pending`, async ({ page }) => {
+    const donePath = `/api/focus/${books.id}/done`;
+    const committed = [milk, rent, { ...books, tier: 'queue' }];
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent, milk] } }));
+    await page.route('**' + donePath, route => route.fulfill({ json: { ok: true } }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
+    const body = await holdResponseBody(page, donePath);
+
+    const resetting = Promise.withResolvers();
+    await page.route('**' + orderWrite, route => {
+      if (route.request().postDataJSON().ids.length) {
+        return route.fulfill({ json: { tasks: [{ ...rent, tier: 'placed' }, books, milk] } });
+      }
+      resetting.resolve(route);
+    });
+    const reads = [Promise.withResolvers(), Promise.withResolvers()];
+    let readCount = 0;
+    await page.route(focusRead, route => reads[readCount++].resolve(route));
+
+    await reset.click();
+    const resetRequest = await resetting.promise;
+    const reordered = page.waitForResponse(r => r.url().endsWith(orderWrite));
+    await page.locator('#list .row', { hasText: rent.text }).press('Alt+ArrowUp');
+    await reordered;
+    const duringRead = when === 'during their reconciliation';
+    if (duringRead) {
+      await resetRequest.fulfill({ json: { tasks: committed } });
+      await reads[0].promise;
+    }
+
+    await page.getByRole('link', { name: 'Three' }).click();
+    const done = page.getByRole('button', { name: `Hold to finish: ${books.text}` });
+    await done.evaluate(button => button.click());
+    await body.reading;
+    await expect(done).toHaveCount(0);
+
+    if (duringRead) await (await reads[0].promise).fulfill({ json: { tasks: committed } });
+    else await resetRequest.fulfill({ json: { tasks: committed } });
+    const latest = await reads[duringRead ? 1 : 0].promise;
+    await latest.fulfill({ json: { tasks: [milk, rent] } });
+    await expect(page.locator('#three .title')).toHaveText([milk.text, rent.text]);
+    expect(readCount).toBe(duringRead ? 2 : 1);
+    body.release();
+  });
+}

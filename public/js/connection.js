@@ -56,7 +56,15 @@ export async function readJSON(url, { requireOk = false } = {}) {
     const cutoff = connectionEpoch();
     const unavailable = response.status >= 500 || response.headers.get('X-Mila-Cache') === 'hit';
     if (unavailable) setOffline(epoch);
-    const data = requireOk && !response.ok ? null : await response.json();
+    if (requireOk && !response.ok) {
+      if (!unavailable)
+        await response.json().then(
+          () => setOnline(epoch, cutoff),
+          () => {}
+        );
+      return null;
+    }
+    const data = await response.json();
     if (!unavailable) setOnline(epoch, cutoff);
     return data;
   } catch (error) {

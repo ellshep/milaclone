@@ -314,7 +314,8 @@ test.describe('Quick notes, with a fake clock', () => {
   const taskRow = (page, text) => page.locator('.qn-task', { hasText: text });
 
   test('retries stop after six tries and the edit goes out when the connection is back', async ({ page }) => {
-    await page.clock.install();
+    const clockStart = Date.now();
+    await page.clock.install({ time: clockStart });
     await page.goto('/');
     const title = uniq('Offline');
     const id = await createTodo(page, null, title, [{ id: 'a', text: 'Pay rent', status: 'open' }]);
@@ -322,11 +323,11 @@ test.describe('Quick notes, with a fake clock', () => {
     const net = await dropAllSaves(page, id);
 
     // Observe each network failure after the save queue has had a turn to requeue it.
-    const settled = await page.evaluateHandle(path => {
+    const saves = await page.evaluateHandle(path => {
       const fetch = window.fetch.bind(window);
-      const saves = { started: 0, failed: 0 };
+      const saves = { started: 0 };
       const channel = new MessageChannel();
-      channel.port1.onmessage = () => saves.failed++;
+      channel.port1.onmessage = () => console.info('Quick notes save failed');
       window.fetch = async (url, init) => {
         const tracked = url === path && init?.method === 'PATCH';
         if (tracked) saves.started++;
@@ -339,19 +340,28 @@ test.describe('Quick notes, with a fake clock', () => {
       };
       return saves;
     }, '/api/item/' + id);
-    await taskRow(page, 'Pay rent').locator('.qn-box').click();
+    await page.clock.pauseAt(clockStart + 60000);
+    await taskRow(page, 'Pay rent')
+      .locator('.qn-box')
+      .evaluate(button => button.click());
     // Jump past each backoff without rendering a minute's worth of animation frames.
     for (let attempt = 1; attempt <= 7; attempt++) {
+      const settled = page.waitForEvent('console', {
+        predicate: message => message.text() === 'Quick notes save failed',
+      });
       await page.clock.fastForward(61000);
-      await expect.poll(() => settled.evaluate(saves => saves.failed)).toBe(attempt);
+      await settled;
+      expect(net.attempts).toBe(attempt);
     }
     await page.clock.fastForward(61000);
-    expect(await settled.evaluate(saves => saves.started)).toBe(7); // the first save plus six retries
+    expect(await saves.evaluate(saves => saves.started)).toBe(7); // the first save plus six retries
     await expect(page.locator('#offline-banner')).toBeVisible();
 
     net.down = false;
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/item/' + id) && r.request().method() === 'PATCH');
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await expect.poll(async () => (await serverTasks(page, id))[0].status).toBe('done');
+    expect((await saved).ok()).toBe(true);
+    expect((await serverTasks(page, id))[0].status).toBe('done');
     expect(net.attempts).toBe(8);
     await expect(page.locator('#offline-banner')).toBeHidden();
     await expect(page.locator('#toast')).not.toContainText("Still can't save");

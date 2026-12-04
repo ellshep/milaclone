@@ -42,12 +42,13 @@ let lastListSuccess = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 let writingDone = 0;
-let savingOrder = 0;
+const orderWrites = new Set();
 let reconcileOrder = false;
+let reconciliationRequest = 0;
 let deferredList = null;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
-const busyForReconciliation = () => saving || writingDone || savingOrder || holds.size || drag;
+const busyForReconciliation = () => saving || orderWrites.size || holds.size || drag;
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -62,12 +63,16 @@ function showMessage(text) {
 }
 
 function showList(view, request, reconciling = false) {
-  if (request < lastListSuccess) return;
+  if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
   lastListSuccess = request;
   if (reconciling && busyForReconciliation()) {
     deferredList = { view, request };
     return;
+  }
+  if (request >= reconciliationRequest) {
+    reconciliationRequest = 0;
+    deferredList = null;
   }
   tasks = view.tasks;
   loadFailed = false;
@@ -77,11 +82,18 @@ function showList(view, request, reconciling = false) {
 async function load({ reconciling = false } = {}) {
   if (holds.size || saving) return;
   const request = ++listRequest;
+  const pendingOrders = [...orderWrites];
+  if (reconciling) reconciliationRequest = request;
   try {
     const view = await readJSON('/api/focus?limit=all', { requireOk: true });
     showList(view, request, reconciling);
   } catch {
-    if (reconciling || request < lastListSuccess) return;
+    if (request < lastListSuccess) return;
+    if (reconciling) {
+      if (request === reconciliationRequest) reconciliationRequest = 0;
+      return;
+    }
+    if (tasks.length && pendingOrders.some(write => write.committed)) return;
     tasks = [];
     loadFailed = true;
     render();
@@ -90,7 +102,7 @@ async function load({ reconciling = false } = {}) {
 
 function refreshAfterOverlappingWrites() {
   if (busyForReconciliation()) return;
-  if (reconcileOrder) {
+  if (reconcileOrder || (reconciliationRequest && reconciliationRequest < lastListSuccess)) {
     reconcileOrder = false;
     deferredList = null;
     void load({ reconciling: true });
@@ -233,11 +245,12 @@ async function finish(li) {
   li.classList.add('charged');
   navigator.vibrate?.(20);
   saving++;
-  if (savingOrder) reconcileOrder = true;
+  if (orderWrites.size) reconcileOrder = true;
   writingDone++;
   const cheer = pause(CHEER_MS);
   const epoch = connectionEpoch();
   const response = await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' }).catch(() => null);
+  writingDone--;
   const ok = response?.ok;
   if (ok) {
     const cutoff = connectionEpoch();
@@ -245,13 +258,7 @@ async function finish(li) {
     void response
       .json()
       .then(() => setOnline(epoch, cutoff))
-      .catch(() => {})
-      .finally(() => {
-        writingDone--;
-        refreshAfterOverlappingWrites();
-      });
-  } else {
-    writingDone--;
+      .catch(() => {});
   }
   await cheer;
   if (ok) {
@@ -304,8 +311,9 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
-  if (savingOrder || writingDone) reconcileOrder = true;
-  savingOrder++;
+  if (orderWrites.size || writingDone) reconcileOrder = true;
+  const write = { committed: false };
+  orderWrites.add(write);
   const epoch = connectionEpoch();
   let rejected = false;
   try {
@@ -315,6 +323,7 @@ async function saveOrder(ids) {
       body: JSON.stringify({ ids }),
     });
     if (!r.ok) throw new Error(String(r.status));
+    write.committed = true;
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
     lastListSuccess = listCutoff;
@@ -326,10 +335,10 @@ async function saveOrder(ids) {
   } catch {
     rejected = true;
   } finally {
-    savingOrder--;
+    orderWrites.delete(write);
   }
   if (rejected) {
-    if (!reconcileOrder) await load();
+    if (!reconcileOrder && !reconciliationRequest) await load();
     showMessage(ORDER_REJECTED);
   }
   refreshAfterOverlappingWrites();

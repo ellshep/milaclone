@@ -117,6 +117,26 @@ it.each([false, true])('a truncated read reports the outage whether already offl
   expect(status().textContent).toBe('');
 });
 
+it.each([
+  ['/api/focus?limit=all', () => readJSON('/api/focus?limit=all', { requireOk: true })],
+  ['/api/trash', () => api.trash()],
+])('requires complete JSON for recovery from a non-OK read of %s', async (path, read) => {
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(null, { status: 408 }))
+    .mockResolvedValueOnce(new Response('{', { status: 408 }))
+    .mockResolvedValueOnce(Response.json({ error: 'Request timeout' }, { status: 408 }));
+  setOffline();
+
+  await expect(read()).resolves.toBeNull();
+  expect(isOffline()).toBe(true);
+  await expect(read()).resolves.toBeNull();
+  expect(isOffline()).toBe(true);
+  await expect(read()).resolves.toBeNull();
+  expect(isOffline()).toBe(false);
+  expect(fetch.mock.calls).toEqual([[path], [path], [path]]);
+});
+
 it('keeps the banner when a health check and a read complete after a second offline event', async () => {
   let finishProbe, finishRead;
   const probe = new Promise(resolve => (finishProbe = resolve));
