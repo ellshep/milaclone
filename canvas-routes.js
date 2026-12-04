@@ -4,6 +4,7 @@
 // copy and move items, and search board titles and card text.
 
 const express = require('express');
+const { isDeepStrictEqual } = require('node:util');
 
 const {
   db,
@@ -12,6 +13,7 @@ const {
   rootCanvasId,
   rowToItem,
   saveItem,
+  storedChildCanvasId,
   breadcrumb,
   itemsForCanvas,
   RICH_TYPES,
@@ -61,7 +63,7 @@ function badParent(parentItemId, canvasId, selfId, selfType) {
 
 function itemLinkError(it, data) {
   if (!data || typeof data !== 'object') return null;
-  if (Object.hasOwn(data, 'childCanvasId') && data.childCanvasId !== it.data?.childCanvasId) {
+  if (Object.hasOwn(data, 'childCanvasId') && !isDeepStrictEqual(data.childCanvasId, it.data?.childCanvasId)) {
     return 'bad childCanvasId';
   }
   if (it.type === 'shortcut' && Object.hasOwn(data, 'targetCanvasId')) {
@@ -195,6 +197,7 @@ router.patch('/api/item/:id', (req, res) => {
   const b = req.body || {};
   const linkError = itemLinkError(it, b.data);
   if (linkError) return res.status(400).json({ error: linkError });
+  const childCanvasId = it.type === 'board' ? storedChildCanvasId(it.data) : null;
   for (const k of ['x', 'y', 'w', 'h', 'z']) {
     if (b[k] != null) it[k] = Math.round(b[k]);
   }
@@ -210,7 +213,8 @@ router.patch('/api/item/:id', (req, res) => {
   if (b.data && typeof b.data === 'object') {
     const stored = it.data.tasks;
     const storedEntries = it.data.entries;
-    it.data = Object.assign({}, it.data, b.data);
+    const { childCanvasId: ignoredChild, __proto__: ignoredProto, ...changes } = b.data; // oxlint-disable-line no-unused-vars -- never merge structural keys
+    it.data = { ...it.data, ...changes };
     if (Array.isArray(b.data.entries)) Object.assign(it.data, mergeEntries(storedEntries, b.data.entries));
     if (Array.isArray(b.data.tasks)) {
       const todo = it.type === 'todo';
@@ -229,18 +233,17 @@ router.patch('/api/item/:id', (req, res) => {
     it.data = toRich(rest);
   }
 
-  const isBoard = it.type === 'board' && it.data && it.data.childCanvasId;
   db.transaction(() => {
-    if (b.color !== undefined && isBoard) {
-      const c = stmt.getCanvas.get(it.data.childCanvasId);
+    if (b.color !== undefined && childCanvasId) {
+      const c = stmt.getCanvas.get(childCanvasId);
       if (c) {
         c.color = b.color;
         stmt.updateCanvas.run(c);
       }
     }
     // keep nested board canvas title/icon in sync with the card
-    if (isBoard && b.data && (b.data.title != null || b.data.icon != null)) {
-      const c = stmt.getCanvas.get(it.data.childCanvasId);
+    if (childCanvasId && b.data && (b.data.title != null || b.data.icon != null)) {
+      const c = stmt.getCanvas.get(childCanvasId);
       if (c) {
         if (b.data.title != null) c.title = String(b.data.title).slice(0, 200);
         if (b.data.icon != null) c.icon = String(b.data.icon);
