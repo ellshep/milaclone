@@ -80,5 +80,4 @@ cd addons/voice/pipeline && pip install -r requirements-dev.txt && python -m pyt
 cd addons/voice/alexa && npm ci && npm test
 ```
 
-CI runs these in the **Voice add-on** workflow, only when this folder, the
-compose file or the task API change.
+CI runs these checks in the [Voice add-on workflow](../../.github/workflows/voice-addon.yml).
