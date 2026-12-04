@@ -29,7 +29,14 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
   const oldImport = { ...imported, moved: { from: 'i_library', at, by: 'api', reason: 'Before the trip' } };
   // Older list imports could carry a numeric actor ID or a boolean flag.
   const legacyMovers = [
-    { id: 't_invoice', text: 'Pay the electrician', movedFrom: 'i_house', movedAt: at, movedBy: 42 },
+    {
+      id: 't_invoice',
+      text: 'Pay the electrician',
+      movedFrom: 15,
+      movedAt: '1795248000000',
+      movedBy: 42,
+      moveReason: ['Repairs', 'Awaiting receipt'],
+    },
     { id: 't_detergent', text: 'Buy detergent', movedFrom: 'i_errands', movedAt: at, movedBy: false },
   ];
   const old = {
@@ -138,7 +145,11 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
       'the grouped import did not record a move'
     );
     assert.deepEqual(JSON.parse(read(db, 'i_movers').data).tasks, [
-      { id: 't_invoice', text: 'Pay the electrician', moved: { from: 'i_house', at, by: 42, reason: null } },
+      {
+        id: 't_invoice',
+        text: 'Pay the electrician',
+        moved: { from: 15, at: '1795248000000', by: 42, reason: ['Repairs', 'Awaiting receipt'] },
+      },
       { id: 't_detergent', text: 'Buy detergent', moved: { from: 'i_errands', at, by: false, reason: null } },
     ]);
     assert.deepEqual(JSON.parse(read(db, 'i_returns').data).tasks, [

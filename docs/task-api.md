@@ -208,9 +208,9 @@ Task responses carry `moved: { from, at, by, reason }` for the most recent list
 move. `from` is the previous to-do card's id, `at` is the time in epoch
 milliseconds, and `by` identifies who moved the task. When a new move's
 reason is omitted or blank, the server records `reason: null`. New moves
-record `by` as text. Migration preserves any stored `movedBy` value so the
-server and voice ranker keep their prior filing decisions. Unavailable
-values are `null`.
+record `by` as text. Migration preserves stored flat move values, including
+older `movedBy` values used by the server and voice ranker to decide whether
+to file a task. Unavailable values are `null`.
 
 Tasks without recorded history return `moved: null`. The same field appears
 on task entries in board and Quick notes responses, including

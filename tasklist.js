@@ -31,12 +31,9 @@ const STATUSES = ['open', 'done', 'stale'];
 
 function normMove(move) {
   if (!isObj(move)) return null;
-  const from = typeof move.from === 'string' && move.from ? move.from : null;
-  const at = Number.isFinite(move.at) ? move.at : null;
-  // New moves write strings; older flat imports may carry other JSON values.
-  // Preserve them so the server and voice reader keep their own filing decisions.
-  const by = move.by ?? null;
-  const reason = typeof move.reason === 'string' ? move.reason : null;
+  // New moves have validated fields. Keep stored values from pre-upgrade
+  // imports as they were, including mover values used by the filing guards.
+  const { from = null, at = null, by = null, reason = null } = move;
   return from !== null || at !== null || by !== null || reason !== null ? { from, at, by, reason } : null;
 }
 
@@ -170,7 +167,14 @@ function moveTask(from, to, task, by, reason = null, now = Date.now()) {
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const normChecklistTask = t => ({ ...normFields(t), done: !!t.done });
+const normChecklistTask = t => ({
+  ...normFields(t),
+  done: !!t.done,
+  movedFrom: t.movedFrom || null,
+  movedAt: t.movedAt || null,
+  movedBy: t.movedBy || null,
+  moveReason: t.moveReason || null,
+});
 
 // Three-way merge of a task list. `base` is the list the client last got from
 // the server, `mine` its edited copy, `server` what is stored now (another
