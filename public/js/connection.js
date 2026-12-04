@@ -16,6 +16,7 @@ let sequence = 0;
 // A browser disconnect or a confirmed recovery invalidates older responses.
 // Failed requests in the same outage must not veto a successful health probe.
 let confirmedEpoch = 0;
+let failedEpoch = 0;
 
 export function connectionEpoch() {
   return ++sequence;
@@ -32,16 +33,23 @@ function showStatus(text) {
 }
 
 export function setOffline(epoch) {
-  if (epoch === undefined)
+  if (epoch === undefined) {
     confirmedEpoch = connectionEpoch(); // browser offline event
-  else if (epoch < confirmedEpoch) return;
+  } else {
+    if (epoch <= confirmedEpoch) return;
+    failedEpoch = Math.max(failedEpoch, epoch);
+  }
   showStatus('Offline — changes will save when you reconnect. Keep this tab open.');
 }
 
-export function setOnline(epoch = connectionEpoch()) {
-  if (epoch < confirmedEpoch) return;
+function confirmRecovery(epoch) {
   confirmedEpoch = epoch;
   showStatus('');
+}
+
+export function setOnline(epoch = connectionEpoch()) {
+  if (epoch < Math.max(confirmedEpoch, failedEpoch)) return;
+  confirmRecovery(epoch);
 }
 
 export async function readJSON(url, { requireOk = false } = {}) {
@@ -67,7 +75,7 @@ async function checkConnection() {
     const response = await fetch('/api/health?check', { cache: 'no-store' });
     if (response.ok) {
       await response.json();
-      setOnline(epoch);
+      if (epoch >= confirmedEpoch) confirmRecovery(Math.max(epoch, failedEpoch));
     }
   } catch {
     // Still unreachable. Try again only on the next browser event.

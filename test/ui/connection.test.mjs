@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { api } from '../../public/js/api.js';
 import { isOffline, readJSON, setOffline, setOnline } from '../../public/js/connection.js';
 
 const status = () => document.querySelector('#offline-banner');
@@ -41,6 +42,31 @@ it('shows the banner if the board read throws', async () => {
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(error);
   await expect(readJSON('/api/root')).rejects.toBe(error);
   expect(isOffline()).toBe(true);
+});
+
+it('keeps the banner when an older board response finishes after a newer board request fails', async () => {
+  let stream;
+  const body = new ReadableStream({ start: controller => (stream = controller) });
+  const first = { canvas: { id: 'a' }, items: [] };
+  const second = { canvas: { id: 'b' }, items: [] };
+  const error = new TypeError('Failed to fetch board B');
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(new Response(body))
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce(Response.json(second));
+
+  const pending = api.canvas('a');
+  await Promise.resolve();
+  await expect(api.canvas('b')).rejects.toBe(error);
+  expect(status().textContent).toMatch(/^Offline/);
+
+  stream.enqueue(new TextEncoder().encode(JSON.stringify(first)));
+  stream.close();
+  await expect(pending).resolves.toEqual(first);
+  expect(status().textContent).toMatch(/^Offline/);
+
+  await expect(api.canvas('b')).resolves.toEqual(second);
+  expect(status().textContent).toBe('');
 });
 
 // #243: reconnection events are signals to check the server, not proof of recovery.
@@ -117,16 +143,26 @@ it('keeps the banner when a health check and a read complete after a second offl
 // #243: a successful health check clears the banner even when a concurrent read fails first.
 it('clears the banner when the probe succeeds after a parallel Focus read fails', async () => {
   const probe = Promise.withResolvers();
+  let cachedBody;
+  const body = new ReadableStream({ start: controller => (cachedBody = controller) });
   vi.spyOn(globalThis, 'fetch')
     .mockReturnValueOnce(probe.promise)
-    .mockResolvedValueOnce(Response.json({ error: 'Service unavailable' }, { status: 503 }));
+    .mockResolvedValueOnce(Response.json({ error: 'Service unavailable' }, { status: 503 }))
+    .mockResolvedValueOnce(new Response(body, { headers: { 'X-Mila-Cache': 'hit' } }));
   window.dispatchEvent(new Event('offline'));
   window.dispatchEvent(new Event('online'));
   await expect(readJSON('/api/focus?limit=all', { requireOk: true })).resolves.toBeNull();
   expect(status().textContent).toMatch(/^Offline/);
+  const cached = readJSON('/api/todos');
+  await Promise.resolve();
 
   probe.resolve(Response.json({ ok: true }));
   await vi.waitFor(() => expect(status().textContent).toBe(''));
+
+  const error = new TypeError('Interrupted cached body');
+  cachedBody.error(error);
+  await expect(cached).rejects.toBe(error);
+  expect(status().textContent).toBe('');
 });
 
 // #243: an old read failure cannot override a newer disconnect or recovery.

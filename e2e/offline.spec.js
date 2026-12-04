@@ -156,7 +156,7 @@ test.describe('Offline banner on a narrow phone', () => {
     await expect(page.locator('#empty')).not.toContainText('Use refresh to try again.');
   });
 
-  test('keeps the Focus List title clear without moving it during an outage', async ({ page, context }) => {
+  test('keeps the Focus List controls and title in place through an outage', async ({ page, context }) => {
     const title = 'Pick up all the library books and return the ones we already finished reading';
     const tasks = [{ id: 'task-1', text: title, listTitle: 'Library', tier: 'queue' }];
     await page.route('**/api/focus?limit=all', route => route.fulfill({ json: { tasks } }));
@@ -164,19 +164,28 @@ test.describe('Offline banner on a narrow phone', () => {
     const task = page.getByText(title, { exact: true });
     await expect(task).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    const before = await task.boundingBox();
+    const refresh = page.getByRole('button', { name: 'Refresh' });
+    const controls = page.getByRole('navigation', { name: 'Focus page' });
+    const layout = async () => ({
+      refresh: await refresh.boundingBox(),
+      controls: await controls.boundingBox(),
+      title: await task.boundingBox(),
+    });
+    const before = await layout();
 
     await context.setOffline(true);
     await expect(banner(page)).toBeVisible();
-    const refresh = page.getByRole('button', { name: 'Refresh' });
     await expect(refresh).toHaveCSS('opacity', '1');
-    const controls = page.getByRole('navigation', { name: 'Focus page' });
     await expect(controls).toHaveCSS('opacity', '0');
     await refresh.focus();
     await expect(controls).toHaveCSS('opacity', '1');
-    const { y, height } = await refresh.boundingBox();
-    expect(y + height).toBeLessThan(before.y);
-    expect(await task.boundingBox()).toEqual(before);
+    const offline = await layout();
+    expect(offline).toEqual(before);
+    expect(offline.refresh.y + offline.refresh.height).toBeLessThan(offline.title.y);
+
+    await context.setOffline(false);
+    await expect(banner(page)).toBeHidden();
+    expect(await layout()).toEqual(before);
   });
 
   test('keeps the Quick notes banner text below a nonzero top inset', async ({ page, context }) => {

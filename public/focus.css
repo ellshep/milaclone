@@ -96,14 +96,16 @@ ol {
   pointer-events: none;
 }
 
-.focus-header #offline-banner {
-  position: static;
-}
-
 .focus-actions {
   width: fit-content;
-  margin: 6px calc(22px + env(safe-area-inset-right)) 0 auto;
+  margin: calc(34px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 0 auto;
   pointer-events: auto;
+}
+
+@media (max-width: 480px) {
+  .focus-actions {
+    margin-top: calc(50px + env(safe-area-inset-top));
+  }
 }
 
 .focus-actions,
@@ -118,10 +120,6 @@ ol {
 #refresh {
   opacity: 0;
   transition: opacity 0.2s;
-}
-
-#offline-banner:empty + .focus-actions {
-  margin-top: calc(18px + env(safe-area-inset-top));
 }
 
 body:hover :is(.controls, #refresh),
