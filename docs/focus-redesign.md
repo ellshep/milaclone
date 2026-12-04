@@ -57,7 +57,7 @@ mockup and this text disagree, the text wins.
 | R23 | What a filter hides   | Cards of other types are hidden. Board cards always stay and show their matching count ("4 open tasks"); a board with none fades. Inside a to-do card, tasks that don't match are hidden; a list with no match fades and keeps its place              |
 | R24 | Filter lifetime       | Stays on while moving between boards (today `openCanvas` resets the label filter; this filter is not reset). Not saved: a reload clears it                                                                                                            |
 | R25 | Rank numbers          | Quick notes shows each open task's focus rank as a small number inside its checkbox circle. It is the true rank across all lists, also while a filter is on (so 2, 5, 9). Three digits widen the circle into a pill                                   |
-| R26 | Nightly filing        | No Filed mode. Each nightly run writes a detailed filing log the owner and the Home orchestrator (W4) can read: every Inbox task it considered, the decision and the reason. "Back to Inbox" moves to the row menu                                    |
+| R26 | Nightly filing        | No Filed mode. See the [Filing log guide](../addons/voice/docs/voice-capture.md#filing-log). "Back to Inbox" moves to the row menu                                                                                                                    |
 
 ## F1 · One status field
 

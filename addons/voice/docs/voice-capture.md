@@ -120,8 +120,8 @@ task in the soon, starred and rest tiers, and writes them back in one
 `PUT /api/tasks/rank`. Overdue, due-today and hand-placed tasks are never sent
 or changed. Only the first 200 of those tasks, in the current order, are sent,
 so the answer fits the model's output limit; the rest keep their last score
-(their moves are cleared). If anything fails, nothing is written and the fixed
-order stays.
+(their moves are cleared). A failed ranking write leaves the existing order
+and task placements in place.
 
 It sends the model each ranked task's title, due date, list and board titles,
 plus the whole Focus priorities note.
@@ -136,12 +136,6 @@ read. Each is recorded on the task (`movedBy: "ranker"`, `movedFrom` = the
 Inbox). A task whose last move was anyone else's (sent back to the Inbox through
 the task API, by an agent or by you) is never filed again; a task deleted and
 typed again is a new task and can be.
-
-Each run then writes the **Filing log**, a document card on Home: the run's time
-and, for every Inbox task it considered, where it moved or why it stayed. Newest
-run first, the last 30 kept. The dry run prints the planned moves as
-`→ List: task - reason` and the log entry it would write, and writes neither. The ranker rewrites the whole card each night, so edits to it don't last:
-text above the first run, lists and quotes are dropped.
 
 To undo a move: "Back to Inbox" comes with the focus page's row menu (F4.3 in
 `docs/focus-redesign.md`). Until then, move it back with the task API, using the
@@ -162,8 +156,10 @@ curl -sS -X PATCH "https://mila.<tailnet>.ts.net/api/tasks/<task id>" \
 | `RANK_API_KEY`  | `EXTRACT_API_KEY`                                   | Provider key                                                            |
 | `RANK_BASE_URL` | `EXTRACT_BASE_URL`                                  | For `openai_compatible`                                                 |
 
-See what it would do first. The dry run calls the model once and prints each
-score, reason and move with the top three before and after, and writes nothing:
+See what it would do first. The dry run calls the model when there are tasks
+to rank. It prints each score and reason, any planned filing moves as
+`→ List: task - reason`, the Filing log entry, and the top three before and
+after. It writes nothing.
 
 ```bash
 docker compose run --rm ranker python -m ingest.rank --dry-run
@@ -172,9 +168,38 @@ docker compose run --rm ranker python -m ingest.rank --dry-run
 If it looks right, add `RANK_SCHEDULE=on` to `.env` and `docker compose up -d`.
 An invalid `TASK_TZ` stops the service with a `rank.bad_tz` log line instead of
 scheduling.
-Each night logs one `rank.done` line (tokens, `cost_usd` for known models, the
-top three before and after) or a `rank.failed` line:
-`docker compose logs ranker | grep rank.`
+Use `docker compose logs ranker | grep rank.` to see the result. A completed
+ranking reports `rank.done` (tokens, `cost_usd` for known models, and the top
+three before and after when available). A failed ranking reports `rank.failed`,
+and a night with no tasks to rank reports `rank.skip`.
+
+### Filing log
+
+Find the **Filing log** document in **Home → Logs**. It records the run's time
+and, for each Inbox task it considered, the destination or why the task stayed.
+The ranker keeps up to 30 entries, newest first.
+
+The ranker normally uses the oldest Logs board on Home. When it needs a
+destination and that board blocks agents, it leaves the board untouched and
+creates a separate Logs board with agent access. It reuses that fallback while
+it remains a Logs board on Home. If Home has no Logs board, the ranker creates
+one with agent access. Choosing **Block Agents** on the currently selected board
+keeps it selected even after a rename or a move under another board. The board
+stays blocked until you allow agents again.
+
+On upgrade, the ranker looks for the oldest marked log document on Home. It
+moves that card with its history and attached pins. Once the ranker records
+the original card's ID, renaming the card preserves the log and copies stay
+separate. Putting the original in Trash pauses entries. Restoring it resumes
+the same log, and permanently deleting it permits a new one.
+
+Keep each run's timestamp as a heading and its contents in paragraphs. Appends
+preserve the formatting of retained runs and fold line breaks in new decisions
+into spaces. The ranker skips an append if the history fails validation, such
+as when it contains a list or quote block, or if the document or its search text
+changes between reading and saving it. The ranker attempts the log after it
+saves ranking and filing. A log failure leaves their results in place. The
+`rank.log_failed` event reports any moves that landed.
 
 ## Capture from the iPhone
 

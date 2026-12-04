@@ -7,9 +7,8 @@ The app's fixed order (focus.js) stays in charge: overdue, due-today and
 hand-placed tasks are never sent or touched. The model scores the rest within
 their tier (soon, starred, rest), gives a one-line reason and may move a few a
 tier (RANK_NUDGE: off, one-tier = at most 3 a night, free = no cap). It reads
-the Home note headed "Focus priorities" too. Everything goes in one
-PUT /api/tasks/rank, written only when every step worked, so any failure
-leaves the fixed order as it was. There is no stale rule yet (N22).
+the Home note headed "Focus priorities" too. Ranking and task moves commit
+together in one PUT /api/tasks/rank. There is no stale rule yet (N22).
 
 Nightly filing (M3.3): Inbox tasks among those sent may be filed into the one
 list labelled Filing that clearly fits, at most FILE_CAP a night, with a reason.
@@ -17,15 +16,15 @@ The moves ride in the same PUT (movedBy "ranker"). Only tasks sent for ranking
 are considered, so overdue, due-today and hand-placed Inbox tasks never are,
 and at most FILE_CANDIDATES of them. A task whose last move was anyone's but the
 ranker's (sent back to the Inbox through the API, an agent or the owner) is
-never filed again. Each run then writes the "Filing log" document card on Home
-through the board's HTTP API: the run's time and, for every Inbox task it
-considered, moved where or left, and why. Newest run first, the last LOG_RUNS kept.
+never filed again. The subsequent Filing log write is best effort. See
+addons/voice/docs/voice-capture.md for the owner's Filing log guide.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -252,39 +251,86 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
         if d["list"]:
             return f'Moved "{d["text"]}" to {d["list"]}: {d["reason"]}'
         return f'Left "{d["text"]}" in the Inbox: {d["reason"]}'
-    return [line(d) for d in decisions]
+    return [" ".join(line(d).splitlines()) for d in decisions]
 
 
-def _node_text(node: dict) -> str:
-    return "".join(c.get("text", "") for c in node.get("content") or [])
+_LOG_INLINE = ("text", "hardBreak")
+_LOG_BLOCKS = ("heading", "paragraph")
+_LOG_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:[A-Z]{2,8}|ChST|[+-]\d{2}(?:\d{2})?)", re.ASCII)
+_LOG_DECISION = re.compile(r'(?:Moved ".*" to .+|Left ".*" in the Inbox|Not moved ".*"): [^\r\n]+', re.DOTALL)
+
+
+def _block_lines(node: object) -> list[str]:
+    if not isinstance(node, dict) or node.get("type") not in _LOG_BLOCKS:
+        raise ValueError("invalid Filing log node")
+    content = node.get("content", [])
+    if not isinstance(content, list):
+        raise ValueError("invalid Filing log node content")
+    if "text" in node:
+        raise ValueError("invalid Filing log text")
+    lines, parts = [], []
+    for child in content:
+        if not isinstance(child, dict) or child.get("type") not in _LOG_INLINE:
+            raise ValueError("invalid Filing log inline node")
+        children = child.get("content", [])
+        if not isinstance(children, list) or children:
+            raise ValueError("invalid Filing log node content")
+        if child["type"] == "hardBreak":
+            if "text" in child:
+                raise ValueError("invalid Filing log text")
+            lines.append("".join(parts))
+            parts.clear()
+        else:
+            text = child.get("text")
+            if not isinstance(text, str) or not text:
+                raise ValueError("invalid Filing log text")
+            parts.append(text)
+    lines.append("".join(parts))
+    return lines
 
 
 def log_runs(doc: dict | None) -> list[dict]:
-    """The runs back out of the log's doc: each level-2 heading starts a run, the
+    """The runs back out of the log's doc: each timestamp heading starts a run, the
     paragraphs under it are its lines. The doc is the only copy (no separate runs)."""
+    if (not isinstance(doc, dict) or doc.get("type") != "doc" or "text" in doc
+            or not isinstance(doc.get("content"), list) or not doc["content"]):
+        raise ValueError("invalid Filing log document")
     runs = []
-    for node in (doc or {}).get("content") or []:
-        if node.get("type") == "heading":
-            runs.append({"at": _node_text(node), "lines": []})
-        elif node.get("type") == "paragraph" and runs and _node_text(node):
-            runs[-1]["lines"].append(_node_text(node))
+    for node in doc["content"]:
+        lines = _block_lines(node)
+        text = "\n".join(lines)
+        if node["type"] == "heading":
+            if not _LOG_STAMP.fullmatch(text.strip()):
+                raise ValueError("invalid Filing log history with a non-timestamp heading")
+            runs.append({"at": text, "lines": [], "nodes": [node]})
+        elif not runs:
+            if text.strip():
+                raise ValueError("invalid Filing log history without run headings")
+        else:
+            for i, line in enumerate(lines):
+                if _LOG_STAMP.fullmatch(line.strip()) and (
+                    not _LOG_DECISION.fullmatch(text) or _LOG_DECISION.fullmatch("\n".join(lines[:i]))
+                ):
+                    raise ValueError("invalid Filing log history with a run timestamp outside its heading")
+            runs[-1]["lines"].append(text)
+            runs[-1]["nodes"].append(node)
     return runs
 
 
-def log_card(runs: list[dict]) -> dict:
+def log_card(entry: dict, runs: list[dict]) -> dict:
     """The Filing log card's data: the TipTap doc the board shows, and its plain
-    text for the snippet, search and export (a document card keeps both itself).
-    `filingLog` marks the card as the ranker's."""
-    def node(kind, text, **attrs):  # TipTap rejects an empty text node (an owner-blanked heading)
+    text for the snippet, search and export (a document card keeps both itself)."""
+    def node(kind, text, **attrs):
         return {"type": kind, **({"attrs": attrs} if attrs else {}),
                 **({"content": [{"type": "text", "text": text}]} if text else {})}
-    content, text = [], []
-    for r in runs:
-        content.append(node("heading", r["at"], level=2))
-        content += [node("paragraph", line) for line in r["lines"]]
-        text += [r["at"], *r["lines"], ""]
-    return {"title": LOG_TITLE, "filingLog": True, "doc": {"type": "doc", "content": content},
-            "text": "\n".join(text).strip()}
+    content = [node("heading", entry["at"], level=2)]
+    content.extend(node("paragraph", line) for line in entry["lines"])
+    text = ["\n".join([entry["at"], *entry["lines"]])]
+    for run in runs[:LOG_RUNS - 1]:
+        content.extend(run["nodes"])
+        text.append("\n".join([run["at"], *run["lines"]]))
+    return {"doc": {"type": "doc", "content": content},
+            "text": "\n\n".join(text)}
 
 
 def stamp(tz: str) -> str:
@@ -295,17 +341,21 @@ def stamp(tz: str) -> str:
     return datetime.now(zone).strftime("%Y-%m-%d %H:%M %Z")
 
 
-def write_log(client: TasksClient, entry: dict) -> None:
-    """Adds `entry` on top of the Filing log card on Home (made on first use),
-    keeping the last LOG_RUNS. Only a document card titled "Filing log" marked
-    `filingLog` counts as the log, so an owner's own document is never overwritten."""
-    card, home = client.filing_log(LOG_TITLE)
-    runs = log_runs(card["data"].get("doc")) if card else []
-    data = log_card([entry, *runs][:LOG_RUNS])
-    if card:
-        client.update_item(card["id"], data)
-    else:
-        client.add_card(home, "document", data)
+def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) -> None:
+    """Append to the selected log and report committed moves if logging fails."""
+    try:
+        card, logs, items = client.filing_log()
+        stored = card.get("data") if card else None
+        runs = log_runs(stored.get("doc") if isinstance(stored, dict) else None) if card else []
+        if card and not runs and stored.get("text"):
+            raise ValueError("invalid Filing log history without run headings")
+        data = log_card(entry, runs)
+        if card:
+            client.update_item(card["id"], data, card.get("filingLogRevision"))
+        else:
+            client.add_filing_card(logs, "document", {"title": LOG_TITLE, **data}, items)
+    except (TaskAPIError, ValueError, RecursionError) as e:
+        log("rank.log_failed", error=str(e), moves=moves or [])
 
 
 def predict(tasks: list[dict], ranks: list[dict]) -> list[dict]:
@@ -337,9 +387,9 @@ def cost(model: str, input_tokens: int | None, output_tokens: int | None) -> flo
 
 def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = False, complete=complete_json,
         tz: str = "UTC") -> int:
-    """One ranking pass. Returns 0 on success, 1 when anything failed (nothing
-    written, or the ranking written but not its filing log entry). The nightly
-    service logs either and carries on; only --dry-run exits with it."""
+    """One ranking pass. Returns 1 when ranking fails, otherwise 0. The filing
+    log is best effort. The nightly service carries on; only --dry-run exits
+    with this status."""
     try:
         view = client.focus()
         tasks = [t for t in view.get("tasks", []) if t.get("tier") in TIERS][:MAX_TASKS]
@@ -377,12 +427,8 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
             for d in decisions:
                 if d["id"] in gone and d["list"]:
                     d.update(skipped=True, reason=gone[d["id"]])
-            try:
-                write_log(client, {"at": stamp(tz), "lines": log_lines(decisions, note)})
-            except TaskAPIError as e:  # the moves landed but aren't logged: say which, for the owner
-                log("rank.log_failed", error=str(e), moves=[f'{d["text"]} -> {d["list"]}' for d in decisions
-                                                            if d["list"] and not d.get("skipped")])
-                return 1
+            filed = [f'{d["text"]} -> {d["list"]}' for d in decisions if d["list"] and not d.get("skipped")]
+            write_log(client, {"at": stamp(tz), "lines": log_lines(decisions, note)}, filed)
             try:
                 after = top3(client.focus(limit="3").get("tasks", []))
             except (TaskAPIError, ValueError) as e:  # written already: report it as done
