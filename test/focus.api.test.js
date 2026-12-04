@@ -20,6 +20,7 @@ const express = require('express');
 const app = express();
 app.use(require('../routes'));
 const { orderTasks, parseLimit, dayOf } = require('../focus');
+const { stmt, rowToItem, saveItem } = require('../db');
 
 let base;
 let server;
@@ -384,6 +385,28 @@ test('M3.3 nightly filing writes grouped move history (#124) and respects moves 
   assert.equal(stale.body.moved, 0);
   const now = (await json('GET', '/api/focus?limit=all')).body.tasks;
   assert.deepEqual([now.find(x => x.id === a.id).listId, now.find(x => x.id === b.id).listId], [inboxId, other.id]);
+});
+
+test('#124 nightly filing preserves the server’s decisions and reasons for migrated movers', async () => {
+  const { rootCanvasId } = (await json('GET', '/api/root')).body;
+  const dest = await todo(rootCanvasId, 'Household errands', [], { labels: ['Filing'] });
+  const add = async title => (await json('POST', '/api/tasks', { title }, TOKEN)).body.task;
+  const kettle = await add('Collect the repaired kettle');
+  const detergent = await add('Buy detergent');
+  const inbox = rowToItem(stmt.getItem.get(kettle.listId));
+  // Persisted output of the move migration, not a board request that can set history.
+  const history = { from: dest.id, at: Date.parse('2026-11-20T09:30:00Z'), reason: null };
+  inbox.data.tasks.find(t => t.id === kettle.id).moved = { ...history, by: ['voice', 'manual'] };
+  inbox.data.tasks.find(t => t.id === detergent.id).moved = { ...history, by: false };
+  saveItem(inbox);
+
+  const moves = [kettle, detergent].map(({ id }) => ({ id, listId: dest.id }));
+  const filed = await json('PUT', '/api/tasks/rank', { ranks: [], moves }, TOKEN);
+  assert.equal(filed.status, 200);
+  assert.equal(filed.body.moved, 1);
+  assert.deepEqual(filed.body.movesSkipped, [{ id: kettle.id, reason: 'it was moved back by voice,manual' }]);
+  const lists = (await json('GET', '/api/todos')).body.lists;
+  assert.ok(lists.find(l => l.id === dest.id).tasks.some(t => t.id === detergent.id));
 });
 
 test('#124 client move history on new board tasks cannot skip nightly filing', async () => {
