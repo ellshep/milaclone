@@ -55,7 +55,8 @@ let reconciliationRequest = 0;
 let deferredList = null;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
-const busyForReconciliation = () => saving || orderWrites.size || holds.size || isDragging();
+const busyForReconciliation = () =>
+  saving || [...orderWrites].some(write => !write.committedAt) || holds.size || isDragging();
 const orderCovered = write => write.committedAt > 0 && write.committedAt <= appliedListRequest;
 
 function el(tag, cls, text) {
@@ -98,7 +99,8 @@ function showList(view, request, { batch, reconciling = false }) {
   if (orderCovered(rejectedOrder) || batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) {
     rejectedOrder.batch = -1;
   }
-  render({ preserveActions: reconciling, snapshotAccepted: true });
+  render({ preserveActions: reconciling });
+  return true;
 }
 
 async function load({ reconciling = false } = {}) {
@@ -148,7 +150,7 @@ function refreshAfterOverlappingWrites() {
   }
 }
 
-function render({ preserveActions = false, snapshotAccepted = false } = {}) {
+function render({ preserveActions = false } = {}) {
   const m = mode();
   const focused = preserveActions && document.activeElement.closest('#list .row, #three .task');
   // Replacing or hiding the captured grip ends the drag without dropping it.
@@ -164,9 +166,8 @@ function render({ preserveActions = false, snapshotAccepted = false } = {}) {
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed);
-  if ((snapshotAccepted || rejectedOrder.committedAt > 0) && rejectedOrder.batch >= acceptedOrderBatch) {
-    showMessage(ORDER_REJECTED);
-  } else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
+  if (rejectedOrder.batch >= 0) showMessage(ORDER_REJECTED);
+  else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
   else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
   if (m === 'three') renderThree(preserveActions);
   else renderList();
@@ -354,6 +355,7 @@ async function saveOrder(ids) {
   const write = { batch, committedAt: 0 };
   orderWrites.add(write);
   const epoch = connectionEpoch();
+  let replacingRecovery = false;
   try {
     const r = await fetch('/api/focus/order', {
       method: 'PUT',
@@ -361,9 +363,6 @@ async function saveOrder(ids) {
       body: JSON.stringify({ ids }),
     });
     if (!r.ok) throw new Error(String(r.status));
-    // These headers invalidate a pending recovery read. Do not make its
-    // replacement wait for this response body.
-    if (recoveringOrder || reconciliationRequest) markOverlappingOrders();
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
     write.committedAt = listCutoff;
@@ -377,10 +376,11 @@ async function saveOrder(ids) {
       void body.catch(() => {});
       return false;
     }
+    replacingRecovery = Boolean(recoveringOrder || reconciliationRequest);
+    if (replacingRecovery) refreshAfterOverlappingWrites();
     const view = await body;
     if (!orderWrites.has(write)) return false;
-    showList(view, listCutoff, { batch });
-    return true;
+    return showList(view, listCutoff, { batch });
   } catch {
     if (!orderWrites.has(write)) return false;
     if (write.committedAt) return orderCovered(write);
@@ -393,7 +393,10 @@ async function saveOrder(ids) {
     return true;
   } finally {
     if (orderWrites.delete(write)) {
-      if (write.committedAt && !orderCovered(write) && !reconcileOrder) recoveringOrder = write;
+      if (write.committedAt && !orderCovered(write) && !reconcileOrder) {
+        if (replacingRecovery && !reconciliationRequest && !recoveringOrder) showOrderRejection(write);
+        else recoveringOrder = write;
+      }
       refreshAfterOverlappingWrites();
     }
   }

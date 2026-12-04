@@ -142,44 +142,100 @@ for (const via of ['the fallback', 'Refresh']) {
   });
 }
 
-// Issue #243: a newer confirmed order must not strand an interrupted save's recovery.
-test('Focus recovers an interrupted Reset while a newer order body is stalled', async ({ page }) => {
-  const queuedBooks = { ...books, tier: 'queue' };
-  const resetTasks = [milk, rent, queuedBooks];
-  const placedRent = { ...rent, tier: 'placed' };
-  const committed = [books, placedRent, milk];
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, milk, rent] } }));
+for (const outcome of ['a fresh recovery read', 'a usable PUT after a 503', 'a failed read and unreadable PUT']) {
+  test(`Focus handles an interrupted Reset followed by ${outcome}`, async ({ page }) => {
+    const readSucceeds = outcome === 'a fresh recovery read';
+    const bodyFails = outcome === 'a failed read and unreadable PUT';
+    const initial = [books, milk, rent];
+    const queuedBooks = { ...books, tier: 'queue' };
+    const resetTasks = [milk, rent, queuedBooks];
+    const placedRent = { ...rent, tier: 'placed' };
+    const committed = [books, placedRent, milk];
+    const laterClientOrder = [placedRent, milk, queuedBooks];
+    const unreadable = { contentType: 'application/json', body: '{"tasks":' };
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: initial } }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
+
+    const [resetBody, reorderBody] = await holdResponseBodies(page, orderWrite, 2);
+    await page.route('**' + orderWrite, route => {
+      const { ids } = route.request().postDataJSON();
+      if (!ids.length) return route.fulfill(unreadable);
+      expect(ids).toEqual([books.id, rent.id]);
+      return route.fulfill(bodyFails ? unreadable : { json: { tasks: committed } });
+    });
+    const recovering = Promise.withResolvers();
+    const [replacement] = await watchFocusRead(page);
+    let reads = 0;
+    await page.route(focusRead, route => {
+      if (++reads === 1) return recovering.resolve(route);
+      const result = readSucceeds ? { json: { tasks: laterClientOrder } } : unavailable;
+      return route.fulfill({ ...result, headers: replacement.headers });
+    });
+
+    await reset.click();
+    await resetBody.reading;
+    resetBody.release();
+    const staleRead = await recovering.promise;
+    await page.getByRole('listitem').filter({ hasText: rent.text }).press('Alt+ArrowUp');
+    await reorderBody.reading;
+    await staleRead.fulfill({ json: { tasks: resetTasks } });
+    await replacement.handled;
+    const titles = page.locator('#list .row-title');
+    await expect(titles).toHaveText((readSucceeds ? laterClientOrder : initial).map(task => task.text));
+
+    reorderBody.release();
+    await reorderBody.settled;
+    const displayed = readSucceeds ? laterClientOrder : bodyFails ? initial : committed;
+    await expect(titles).toHaveText(displayed.map(task => task.text));
+    const warning = page.getByText("Couldn't save the new order. Try again.");
+    if (bodyFails) await expect(warning).toBeVisible();
+    else await expect(warning).toBeHidden();
+    expect(reads).toBe(2);
+  });
+}
+
+test('Focus keeps a rejected reorder visible across mode changes during Reset recovery', async ({ page }) => {
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
   await page.goto('/focus#list');
   const reset = page.getByRole('button', { name: 'Reset order' });
   await expect(reset).toBeVisible();
-
-  const [resetBody, reorderBody] = await holdResponseBodies(page, orderWrite, 2);
   await page.route('**' + orderWrite, route => {
     const { ids } = route.request().postDataJSON();
     if (!ids.length) return route.fulfill({ contentType: 'application/json', body: '{"tasks":' });
-    expect(ids).toEqual([books.id, rent.id]);
-    return route.fulfill({ json: { tasks: committed } });
+    expect(ids).toEqual([rent.id, books.id]);
+    return route.fulfill({ status: 400, json: { error: 'Invalid order' } });
   });
   const recovering = Promise.withResolvers();
-  let reads = 0;
-  await page.route(focusRead, route => {
-    if (++reads === 1) return recovering.resolve(route);
-    return route.fulfill({ json: { tasks: committed } });
-  });
+  const replacing = Promise.withResolvers();
+  const [replacement] = await watchFocusRead(page);
+  await page.route(focusRead, route => recovering.resolve(route), { times: 1 });
 
   await reset.click();
-  await resetBody.reading;
-  resetBody.release();
   const staleRead = await recovering.promise;
+  await page.route(focusRead, route => replacing.resolve(route), { times: 1 });
   await page.getByRole('listitem').filter({ hasText: rent.text }).press('Alt+ArrowUp');
-  await reorderBody.reading;
-  await staleRead.fulfill({ json: { tasks: resetTasks } });
+  const replacementRead = await replacing.promise;
+  const warning = page.getByText("Couldn't save the new order. Try again.");
+  await expect(warning).toBeVisible();
+  await page.getByRole('link', { name: 'Three' }).click();
+  await expect(page.getByRole('list', { name: 'Focus three' })).toBeVisible();
+  await expect(warning).toBeVisible();
+
+  const committed = { tasks: [rent, { ...books, tier: 'queue' }] };
+  await staleRead.fulfill({ json: committed });
+  await replacementRead.fulfill({ ...unavailable, headers: replacement.headers });
+  await replacement.handled;
+  await page.getByRole('link', { name: 'List' }).click();
   const titles = page.locator('#list .row-title');
-  await expect(titles).toHaveText([books.text, rent.text, milk.text]);
-  reorderBody.release();
-  await reorderBody.settled;
-  await expect(titles).toHaveText([books.text, rent.text, milk.text]);
-  expect(reads).toBe(2);
+  await expect(titles).toHaveText([books.text, rent.text]);
+  await expect(warning).toBeVisible();
+
+  await page.route(focusRead, route => route.fulfill({ json: committed }), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(titles).toHaveText([rent.text, books.text]);
+  await expect(warning).toBeHidden();
 });
 
 for (const when of ['after Done invalidates its read', 'after a Done hold ends']) {
