@@ -191,17 +191,19 @@ Worth knowing:
 - **Most rebuilds are fast.** `npm ci` is a cached layer keyed on
   `package.json` / `package-lock.json`; only dependency changes trigger the slow
   path where `better-sqlite3` recompiles.
-- **Only `app` rebuilds.** The `tailscale` service runs a published image, so
-  `--build` leaves it alone unless its own config changed.
+- **The base deployment builds `app`.** The `tailscale` service runs a published
+  image, so `--build` leaves it alone unless its own config changed.
 - **Rebuild after editing `public/`.** Docker copies these files into the image,
   so a browser refresh alone won't pick up edits in your checkout.
 - **Live-editing on the server:** `docker compose watch` syncs `public/` into the
   running container and restarts the backend on `server.js` / `routes.js` /
   `db.js` edits. After changing an unwatched backend module such as
   `tasklist.js`, rebuild `app` with `docker compose up -d --build app` before
-  resuming watch. After an edit to `public/js/editor.js` has synced, run
-  `docker compose restart app` to regenerate the editor bundle. Changes live
-  only in that container until you commit and rebuild.
+  resuming watch. When upgrading across the [R6 move-history change](focus-redesign.md#decisions)
+  with the `voice` profile active, use the full `docker compose up -d --build`
+  to upgrade `app` and `ranker` together. After an edit to `public/js/editor.js`
+  has synced, run `docker compose restart app` to regenerate the editor bundle.
+  Changes live only in that container until you commit and rebuild.
 
 ## Deploy automatically on push
 
