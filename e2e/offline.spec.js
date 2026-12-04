@@ -154,41 +154,146 @@ for (const outcome of ['failed', 'pre-commit']) {
   });
 }
 
-// #243: when in-flight order responses overlap, the final list comes from a new server read.
+for (const [format, body] of [
+  ['complete', '{"ok":true}'],
+  ['truncated', '{"ok":'],
+]) {
+  test(`Focus Done preserves the committed action with ${format} JSON`, async ({ page }) => {
+    const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'queue' };
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/focus?limit=all', route => route.fulfill({ json: { tasks: [task] } }));
+    await page.route(`**/api/focus/${task.id}/done`, route => route.fulfill({ contentType: 'application/json', body }));
+    await page.goto('/focus');
+    const done = page.getByRole('button', { name: `Hold to finish: ${task.text}` });
+    await expect(done).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(banner(page)).toBeVisible();
+    await done.evaluate(button => button.click());
+
+    await expect(done).toHaveCount(0);
+    if (format === 'complete') await expect(banner(page)).toBeHidden();
+    else await expect(banner(page)).toBeVisible();
+  });
+}
+
 test('overlapping Focus writes reconcile to the committed order', async ({ page }) => {
   const books = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
   const rent = { id: 'pay-rent', text: 'Pay rent', listTitle: 'Home', tier: 'queue' };
-  let tasks = [books, rent];
-  await page.route('**/api/focus?limit=all', route => route.fulfill({ json: { tasks } }));
+  const milk = { id: 'buy-milk', text: 'Buy milk', listTitle: 'Home', tier: 'queue' };
+  let tasks = [books, rent, milk];
+  const path = '**/api/focus?limit=all';
+  await page.route(path, route => route.fulfill({ json: { tasks } }));
   await page.goto('/focus#list');
   const reset = page.getByRole('button', { name: 'Reset' });
   await expect(reset).toBeVisible();
 
+  const earlyRead = Promise.withResolvers();
+  const reread = Promise.withResolvers();
+  let reads = 0;
+  await page.route(path, route => (++reads === 1 ? earlyRead : reread).resolve(route));
+  await observeFailedFocusFrames(page);
+  const failedFrame = page.waitForEvent('console', { predicate: message => message.text() === 'Focus 503 received' });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const refresh = await earlyRead.promise;
+
   const resetStarted = Promise.withResolvers();
-  const releaseReset = Promise.withResolvers();
-  const reordered = Promise.withResolvers();
+  const resetSent = Promise.withResolvers();
+  const reorderCommitted = Promise.withResolvers();
+  const releaseReorder = Promise.withResolvers();
   await page.route('**/api/focus/order', async route => {
     const { ids } = route.request().postDataJSON();
     if (!ids.length) {
       resetStarted.resolve();
-      await releaseReset.promise;
-      tasks = [{ ...books, tier: 'queue' }, rent];
+      await reorderCommitted.promise;
+      tasks = [milk, { ...books, tier: 'queue' }, rent];
+      await route.fulfill({ json: { tasks } });
+      resetSent.resolve();
     } else {
       expect(ids).toEqual([rent.id, books.id]);
-      tasks = [{ ...rent, tier: 'placed' }, books];
+      const stale = [{ ...rent, tier: 'placed' }, books, milk];
+      tasks = stale;
+      reorderCommitted.resolve();
+      await releaseReorder.promise;
+      await route.fulfill({ json: { tasks: stale } });
     }
-    await route.fulfill({ json: { tasks } });
-    if (ids.length) reordered.resolve();
   });
   await reset.click();
   await resetStarted.promise;
-  await page.locator('#list .row').filter({ hasText: rent.text }).press('Alt+ArrowUp');
-  await reordered.promise;
-  releaseReset.resolve();
+  const rentRow = page.locator('#list .row').filter({ hasText: rent.text });
+  await rentRow.press('Alt+ArrowUp');
+  await resetSent.promise;
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  releaseReorder.resolve();
 
-  await expect(page.locator('#list .row-title')).toHaveText([books.text, rent.text]);
+  const reconciliation = await reread.promise;
+  await refresh.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+  await failedFrame;
+  const titles = page.locator('#list .row-title');
+  await expect(titles).toHaveText([books.text, rent.text, milk.text]);
+
+  const grip = await rentRow.locator('.grip').boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await expect(rentRow).toHaveClass(/dragging/);
+  await reconciliation.fulfill({ json: { tasks } });
+  await expect(banner(page)).toBeHidden();
+  await expect(rentRow).toHaveClass(/dragging/);
+  await expect(titles).toHaveText([books.text, rent.text, milk.text]);
+  await page.mouse.move(0, grip.y + grip.height / 2);
+  await page.mouse.up();
+
+  await expect(titles).toHaveText([milk.text, books.text, rent.text]);
   await expect(reset).toBeHidden();
+  await expect(rentRow).toBeFocused();
 });
+
+for (const status of [200, 503]) {
+  test(`Focus keeps order rejection feedback when reconciliation returns ${status}`, async ({ page }) => {
+    const books = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
+    const rent = { id: 'pay-rent', text: 'Pay rent', listTitle: 'Home', tier: 'queue' };
+    const committed = [{ ...rent, tier: 'placed' }, books];
+    const path = '**/api/focus?limit=all';
+    await page.route(path, route => route.fulfill({ json: { tasks: [books, rent] } }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset' });
+    await expect(reset).toBeVisible();
+
+    const resetting = Promise.withResolvers();
+    const rereading = Promise.withResolvers();
+    await page.route('**/api/focus/order', route => {
+      if (route.request().postDataJSON().ids.length) return route.fulfill({ json: { tasks: committed } });
+      resetting.resolve(route);
+    });
+    await page.route(path, route => rereading.resolve(route));
+    await reset.click();
+    await page.locator('#list .row').filter({ hasText: rent.text }).press('Alt+ArrowUp');
+    await (await resetting.promise).fulfill({ status: 400, json: { error: 'Invalid order' } });
+    const read = await rereading.promise;
+    await read.fulfill({ status, json: status === 200 ? { tasks: committed } : { error: 'Service unavailable' } });
+
+    const titles = page.locator('#list .row-title');
+    if (status === 503) {
+      await expect(banner(page)).toBeVisible();
+      await expect(titles).toHaveText([books.text, rent.text]);
+    } else {
+      await expect(titles).toHaveText([rent.text, books.text]);
+    }
+    await expect(page.getByText("Couldn't save the new order. Try again.")).toBeVisible();
+  });
+}
+
+function observeFailedFocusFrames(page) {
+  return page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (args[0] === '/api/focus?limit=all' && response.status === 503) {
+        requestAnimationFrame(() => console.info('Focus 503 received'));
+      }
+      return response;
+    };
+  });
+}
 
 test('an older failed Focus refresh does not replace a newer order result', async ({ page }) => {
   const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
@@ -206,18 +311,8 @@ test('an older failed Focus refresh does not replace a newer order result', asyn
     await release.promise;
     await route.fulfill({ status: 503, json: { error: 'Service unavailable' } });
   });
-  // Observe the next browser frame after the failed response reaches the page.
+  await observeFailedFocusFrames(page);
   const failedFrame = page.waitForEvent('console', { predicate: message => message.text() === 'Focus 503 received' });
-  await page.evaluate(() => {
-    const fetch = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const response = await fetch(...args);
-      if (args[0] === '/api/focus?limit=all' && response.status === 503) {
-        requestAnimationFrame(() => console.info('Focus 503 received'));
-      }
-      return response;
-    };
-  });
   await page.getByRole('button', { name: 'Refresh' }).click();
   await started.promise;
   await reset.click();

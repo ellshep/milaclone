@@ -22,6 +22,7 @@ const HOLD_MS = 900; // the ring's charge; focus.css reads it as --hold
 const TAP_MS = 300; // let go sooner than this and it was a tap: show the hint
 const CHEER_MS = 700; // green flood, check and pulse (focus.css .task.charged)
 const FADE_MS = 450; // focus.css .task.done
+const ORDER_REJECTED = "Couldn't save the new order. Try again.";
 
 const TAB =
   '<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="46" /><circle class="charge" cx="50" cy="50" r="46" pathLength="100" /></svg>' +
@@ -40,10 +41,13 @@ let listRequest = 0;
 let lastListSuccess = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
+let writingDone = 0;
 let savingOrder = 0;
 let reconcileOrder = false;
+let deferredList = null;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
+const busyForReconciliation = () => saving || writingDone || savingOrder || holds.size || drag;
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -57,23 +61,27 @@ function showMessage(text) {
   emptyEl.hidden = !text;
 }
 
-function showList(view, request) {
+function showList(view, request, reconciling = false) {
   if (request < lastListSuccess) return;
+  if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
   lastListSuccess = request;
+  if (reconciling && busyForReconciliation()) {
+    deferredList = { view, request };
+    return;
+  }
   tasks = view.tasks;
   loadFailed = false;
-  render();
+  render({ preserveActions: reconciling });
 }
 
-async function load() {
+async function load({ reconciling = false } = {}) {
   if (holds.size || saving) return;
   const request = ++listRequest;
   try {
     const view = await readJSON('/api/focus?limit=all', { requireOk: true });
-    if (!view) throw new Error('Focus is unavailable');
-    showList(view, request);
+    showList(view, request, reconciling);
   } catch {
-    if (request < lastListSuccess) return;
+    if (reconciling || request < lastListSuccess) return;
     tasks = [];
     loadFailed = true;
     render();
@@ -81,13 +89,21 @@ async function load() {
 }
 
 function refreshAfterOverlappingWrites() {
-  if (!reconcileOrder || saving || savingOrder || holds.size) return;
-  reconcileOrder = false;
-  void load();
+  if (busyForReconciliation()) return;
+  if (reconcileOrder) {
+    reconcileOrder = false;
+    deferredList = null;
+    void load({ reconciling: true });
+  } else if (deferredList) {
+    const { view, request } = deferredList;
+    deferredList = null;
+    showList(view, request, true);
+  }
 }
 
-function render() {
+function render({ preserveActions = false } = {}) {
   const m = mode();
+  const focused = preserveActions && document.activeElement.closest('#list .row, #three .task');
   document.body.dataset.mode = m;
   for (const b of document.querySelectorAll('[data-mode-link]')) {
     b.setAttribute('aria-current', String(b.dataset.modeLink === m));
@@ -99,10 +115,17 @@ function render() {
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed);
-  if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
-  else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
-  if (m === 'three') renderThree();
+  if (!preserveActions || emptyEl.textContent !== ORDER_REJECTED) {
+    if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
+    else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
+  }
+  if (m === 'three') renderThree(preserveActions);
   else renderList();
+  if (focused) {
+    const rows = m === 'three' ? threeEl : listEl;
+    const row = rows.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`);
+    (m === 'three' ? row?.querySelector('.tab') : row)?.focus({ preventScroll: true });
+  }
 }
 
 // ---- Three ---------------------------------------------------------------------
@@ -158,13 +181,14 @@ function buildTask(task) {
 
 // Keyed by task id, so tasks that stay keep their place and state while a new
 // one slides in.
-function renderThree() {
+function renderThree(preserveActions) {
   const keep = new Map([...threeEl.children].map(li => [li.dataset.id, li]));
   const next = tasks.slice(0, 3).map(task => {
     let li = keep.get(task.id);
     if (li) {
       li.querySelector('.title').textContent = task.text;
-      li.querySelector('.meta').replaceWith(meta(task));
+      const details = li.querySelector('.meta');
+      if (!preserveActions || !details.querySelector('.done-error')) details.replaceWith(meta(task));
     } else {
       li = buildTask(task);
       if (threeEl.children.length) li.classList.add('enter');
@@ -210,14 +234,24 @@ async function finish(li) {
   navigator.vibrate?.(20);
   saving++;
   if (savingOrder) reconcileOrder = true;
+  writingDone++;
   const cheer = pause(CHEER_MS);
-  let ok = false;
   const epoch = connectionEpoch();
-  try {
-    ok = (await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' })).ok;
-    if (ok) setOnline(epoch, connectionEpoch());
-  } catch {
-    ok = false;
+  const response = await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' }).catch(() => null);
+  const ok = response?.ok;
+  if (ok) {
+    const cutoff = connectionEpoch();
+    lastListSuccess = ++listRequest;
+    void response
+      .json()
+      .then(() => setOnline(epoch, cutoff))
+      .catch(() => {})
+      .finally(() => {
+        writingDone--;
+        refreshAfterOverlappingWrites();
+      });
+  } else {
+    writingDone--;
   }
   await cheer;
   if (ok) {
@@ -227,9 +261,10 @@ async function finish(li) {
   saving--;
   if (!ok) {
     li.classList.remove('charged');
-    li.querySelector('.meta').replaceChildren(el('span', 'due overdue', "Couldn't mark it done. Try again."));
+    li.querySelector('.meta').replaceChildren(
+      el('span', 'due overdue done-error', "Couldn't mark it done. Try again.")
+    );
   } else {
-    lastListSuccess = ++listRequest;
     tasks = tasks.filter(t => t.id !== id);
     render();
   }
@@ -269,9 +304,10 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
-  if (savingOrder || saving) reconcileOrder = true;
+  if (savingOrder || writingDone) reconcileOrder = true;
   savingOrder++;
   const epoch = connectionEpoch();
+  let rejected = false;
   try {
     const r = await fetch('/api/focus/order', {
       method: 'PUT',
@@ -281,18 +317,22 @@ async function saveOrder(ids) {
     if (!r.ok) throw new Error(String(r.status));
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
+    lastListSuccess = listCutoff;
     const view = await r.json();
     setOnline(epoch, cutoff);
     // Overlapping writes may commit in a different order from their responses.
     // Otherwise this result supersedes reads started before the commit was confirmed.
     if (!reconcileOrder) showList(view, listCutoff);
   } catch {
-    if (!reconcileOrder) await load();
-    showMessage("Couldn't save the new order. Try again.");
+    rejected = true;
   } finally {
     savingOrder--;
-    refreshAfterOverlappingWrites();
   }
+  if (rejected) {
+    if (!reconcileOrder) await load();
+    showMessage(ORDER_REJECTED);
+  }
+  refreshAfterOverlappingWrites();
 }
 
 // Dragging, with pointer events so a finger works as well as a mouse. The row
@@ -337,9 +377,11 @@ function endDrag(drop) {
   li.classList.remove('dragging');
   li.style.transform = '';
   clearMarks();
-  if (!drop || !target) return;
-  const ids = placementAfterDrop(tasks, id, target.li.dataset.id, target.after);
-  if (ids) saveOrder(ids);
+  if (drop && target) {
+    const ids = placementAfterDrop(tasks, id, target.li.dataset.id, target.after);
+    if (ids) saveOrder(ids);
+  }
+  refreshAfterOverlappingWrites();
 }
 
 listEl.addEventListener('pointerdown', e => {
