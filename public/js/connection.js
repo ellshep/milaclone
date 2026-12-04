@@ -58,7 +58,7 @@ function confirmRead(epoch, cutoff) {
   if (navigator.onLine !== false) setOnline(epoch, cutoff);
 }
 
-export async function readJSON(url, { requireOk = false, deferCache = false } = {}) {
+export async function readJSON(url, { requireOk = false, deferCache = false, includeErrorStatus = false } = {}) {
   const epoch = connectionEpoch();
   try {
     const response = await fetch(url);
@@ -86,7 +86,7 @@ export async function readJSON(url, { requireOk = false, deferCache = false } = 
       if (!deferCache) setOffline(connectionEpoch());
       else if (data && typeof data === 'object') cachedReads.add(data);
     } else if (!unavailable) confirmRead(epoch, cutoff);
-    return data;
+    return includeErrorStatus && !response.ok ? { ...data, errorStatus: response.status } : data;
   } catch (error) {
     setOffline(epoch);
     throw error;
@@ -111,6 +111,7 @@ async function checkConnection() {
   }
 }
 
+if (navigator.onLine === false) setOffline();
 window.addEventListener('offline', () => setOffline());
 window.addEventListener('online', checkConnection);
 document.addEventListener('visibilitychange', () => {

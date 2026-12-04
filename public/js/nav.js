@@ -25,7 +25,12 @@ let requestSeq = 0;
 let appliedSeq = 0;
 let navTarget = null; // the board being opened, which may not be state.view yet
 
+function readSnapshot(id) {
+  return api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
+}
+
 function applySnapshot(id, seq, view) {
+  if (!view?.canvas || view.error || view.errorStatus) return false;
   if (id === state.view.canvas?.id && seq < appliedSeq) return false;
   appliedSeq = seq;
   state.view = view;
@@ -35,20 +40,20 @@ function applySnapshot(id, seq, view) {
 
 export async function openCanvas(id, { replace = false } = {}) {
   const seq = ++requestSeq;
-  if (id !== state.view.canvas?.id || id !== navTarget) navSeq = seq;
+  if (id !== navTarget) navSeq = seq;
   const nav = navSeq;
   navTarget = id;
   const hashAtStart = location.hash;
-  const view = await api.canvas(id, { deferCache: true });
+  const view = await readSnapshot(id);
   if (nav !== navSeq) return;
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
   if (location.hash !== hashAtStart && location.hash.slice(1) !== id) return;
   const prevId = state.view.canvas?.id;
-  if (view.error) {
-    if (prevId === id) return;
-    state.view = view;
+  if (view?.errorStatus === 404) {
+    if (seq < appliedSeq) return;
     if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
+    if (!state.view.canvas) state.view = view;
     toast('Board not found');
     return;
   }
@@ -74,8 +79,8 @@ export async function reloadView() {
   const nav = navSeq;
   const hash = location.hash;
   const seq = ++requestSeq;
-  const view = await api.canvas(id, { deferCache: true });
-  if (view.error || nav !== navSeq || hash !== location.hash || state.view.canvas?.id !== id) return;
+  const view = await readSnapshot(id);
+  if (nav !== navSeq || hash !== location.hash || state.view.canvas?.id !== id) return;
   if (!applySnapshot(id, seq, view)) return;
   render();
   updateSelectionChrome();

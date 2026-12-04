@@ -146,10 +146,60 @@ describe('openCanvas', () => {
     expect(location.hash).toBe('#' + RECIPES.canvas.id);
   });
 
+  it.each(['fresh reply', '503', 'transport failure'])(
+    'orders repeated opens of a pending board after a %s',
+    async reply => {
+      await openCanvas(RECIPES.canvas.id, { replace: true });
+      const delayed = Promise.withResolvers();
+      fetch.mockReturnValueOnce(delayed.promise);
+      const older = openCanvas(HOME.canvas.id);
+      if (reply === '503') fetch.mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }));
+      if (reply === 'transport failure') fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      await openCanvas(HOME.canvas.id);
+
+      const fresh = reply === 'fresh reply';
+      expect(state.view.canvas?.id).toBe(fresh ? HOME.canvas.id : RECIPES.canvas.id);
+      expect(location.hash).toBe('#' + (fresh ? HOME.canvas.id : RECIPES.canvas.id));
+      delayed.resolve(Response.json({ ...HOME, items: [] }, { headers: { 'X-Mila-Cache': 'hit' } }));
+      await older;
+      expect(crumbs()).toEqual(['Home']);
+      expect(state.view.items).toEqual(fresh ? HOME.items : []);
+      expect(location.hash).toBe('#' + HOME.canvas.id);
+      expect(isOffline()).toBe(!fresh);
+    }
+  );
+
   it('falls back to Home for a board that is gone', async () => {
     await openCanvas('c_trashedBoard1');
     expect(state.view.canvas.title).toBe('Home');
     expect(location.hash).toBe('#c_Mdw_eBugqEbl');
+  });
+
+  it('falls back after explicitly reopening a deleted child but stays there after a background 404', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    await openCanvas(RECIPES.canvas.id);
+    const missing = () => Response.json({ error: 'not found' }, { status: 404 });
+    fetch.mockResolvedValueOnce(missing());
+    await reloadView();
+    expect(crumbs()).toEqual(['Home', 'Recipes']);
+    expect(location.hash).toBe('#' + RECIPES.canvas.id);
+    fetch.mockResolvedValueOnce(missing());
+    await openCanvas(RECIPES.canvas.id);
+    expect(crumbs()).toEqual(['Home']);
+    expect(location.hash).toBe('#' + HOME.canvas.id);
+    expect(history.state).toEqual({ i: 1 });
+  });
+
+  it('discards an explicit-open 404 older than the accepted board reload', async () => {
+    await openCanvas(RECIPES.canvas.id, { replace: true });
+    const delayed = Promise.withResolvers();
+    fetch.mockReturnValueOnce(delayed.promise);
+    const older = openCanvas(RECIPES.canvas.id);
+    await reloadView();
+    delayed.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+    await older;
+    expect(crumbs()).toEqual(['Home', 'Recipes']);
+    expect(location.hash).toBe('#' + RECIPES.canvas.id);
   });
 
   it('says so when Home itself cannot be found', async () => {

@@ -374,3 +374,28 @@ it('ignores an older 503 after a fresh read while already online', async () => {
   await expect(pending).resolves.toEqual(data);
   expect(status().textContent).toBe('');
 });
+
+it('shows the banner at offline startup before an unmarked legacy-worker read', async () => {
+  vi.resetModules();
+  const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  const page = document.implementation.createHTMLDocument();
+  vi.stubGlobal('document', page);
+  vi.stubGlobal('window', new EventTarget());
+  const data = { rootCanvasId: 'home' };
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(data));
+  try {
+    const { api: startupApi } = await import('../../public/js/api.js');
+    const banner = page.getElementById('offline-banner');
+    expect(banner.textContent).toMatch(/^Offline/);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await expect(startupApi.root()).resolves.toEqual(data);
+    expect(banner.textContent).toMatch(/^Offline/);
+
+    browserOnline.mockReturnValue(true);
+    await expect(startupApi.root()).resolves.toEqual(data);
+    expect(banner.textContent).toBe('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
