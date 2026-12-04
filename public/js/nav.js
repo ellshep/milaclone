@@ -23,7 +23,8 @@ import { acceptCachedRead } from './connection.js';
 let navSeq = 0;
 let requestSeq = 0;
 let appliedSeq = 0;
-let navTarget = null; // the board being opened, which may not be state.view yet
+let navTarget = null;
+let pendingOpens = 0;
 
 function readSnapshot(id) {
   return api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
@@ -44,12 +45,17 @@ function applySnapshot(id, seq, view) {
 
 export async function openCanvas(id, { replace = false } = {}) {
   const seq = ++requestSeq;
-  if (id !== navTarget) navSeq = seq;
+  if (id !== navTarget) {
+    navTarget = id;
+    navSeq = seq;
+    pendingOpens = 0;
+  }
   const nav = navSeq;
-  navTarget = id;
   const hashAtStart = location.hash;
+  pendingOpens++;
   const view = await readSnapshot(id);
   if (nav !== navSeq) return;
+  pendingOpens--;
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
   if (location.hash !== hashAtStart && location.hash.slice(1) !== id) return;
@@ -92,8 +98,6 @@ export async function reloadView() {
 export function initNav() {
   window.addEventListener('hashchange', () => {
     const id = location.hash.slice(1);
-    // Compare with the pending target, not state.view: a fast second Back can land on
-    // the board still shown while the first Back's fetch is in flight.
-    if (id && id !== navTarget) openCanvas(id);
+    if (id && (id !== navTarget || (pendingOpens === 0 && id !== state.view.canvas?.id))) openCanvas(id);
   });
 }

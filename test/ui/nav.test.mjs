@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { state } from '../../public/js/state.js';
 
 // Issue #156: navigation moved out of main.js so the modules that navigate can be
@@ -325,11 +325,54 @@ it.each([
 });
 
 describe('initNav', () => {
+  beforeAll(initNav);
+
   it('opens the board a Back or Forward lands on', async () => {
-    initNav();
     history.replaceState(null, '', '#c_RSUfsf8PUv-N');
     window.dispatchEvent(new HashChangeEvent('hashchange'));
     await vi.waitFor(() => expect(state.view.canvas?.title).toBe('Recipes'));
     expect(fetch).toHaveBeenCalledWith('/api/canvas/c_RSUfsf8PUv-N');
+  });
+
+  it('retries a failed board open on Forward after recovery', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    await openCanvas(RECIPES.canvas.id);
+    history.back();
+    await vi.waitFor(() => expect(crumbs()).toEqual(['Home']));
+
+    fetch.mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }));
+    await openCanvas(RECIPES.canvas.id);
+    expect(crumbs()).toEqual(['Home']);
+    expect(isOffline()).toBe(true);
+
+    history.forward();
+    await vi.waitFor(() => expect(location.hash).toBe('#' + RECIPES.canvas.id));
+    await vi.waitFor(() => expect(crumbs()).toEqual(['Home', 'Recipes']));
+    expect(isOffline()).toBe(false);
+  });
+
+  it('shares a pending history target after related and superseded opens settle', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    const superseded = Promise.withResolvers();
+    fetch.mockReturnValueOnce(superseded.promise);
+    const oldHome = openCanvas(HOME.canvas.id);
+
+    const delayed = Promise.withResolvers();
+    fetch.mockReturnValueOnce(delayed.promise);
+    const opening = openCanvas(RECIPES.canvas.id);
+    fetch.mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }));
+    await openCanvas(RECIPES.canvas.id);
+    superseded.resolve(Response.json(HOME));
+    await oldHome;
+
+    fetch.mockClear();
+    history.replaceState(null, '', '#' + RECIPES.canvas.id);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    expect(fetch).not.toHaveBeenCalled();
+
+    delayed.resolve(Response.json(RECIPES));
+    await opening;
+    expect(crumbs()).toEqual(['Home', 'Recipes']);
+    expect(isOffline()).toBe(false);
   });
 });
