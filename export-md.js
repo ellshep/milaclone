@@ -1,6 +1,6 @@
 'use strict';
 
-const { stmt, itemsForCanvas, storedChildCanvasId } = require('./db');
+const { stmt, itemsForCanvas, canvasLinkId } = require('./db');
 const { isBlank, isDone } = require('./tasklist');
 
 // A board as Markdown in the shape scripts/import-milanote-md.js reads back:
@@ -82,7 +82,7 @@ function exportMarkdown(canvasId, origin = '') {
     const items = itemsForCanvas(c.id);
     const lines = ['# ' + (oneLine(c.title) || 'Board'), ''];
     for (const it of items.filter(i => !i.parentItemId).sort(readingOrder)) {
-      const child = it.type === 'board' ? storedChildCanvasId(it.data) : null;
+      const child = it.type === 'board' ? canvasLinkId(it.data, 'childCanvasId') : null;
       if (child) boards.push(child);
       const cards = it.type === 'column' ? items.filter(k => k.parentItemId === it.id).sort((a, b) => a.y - b.y) : [it];
       for (const k of cards) lines.push(...cardLines(k, origin));

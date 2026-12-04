@@ -101,13 +101,53 @@ test('shortcut edits refuse an unknown or trashed target and allow a live target
   const shortcut = await postItem('shortcut', { targetCanvasId: current.data.childCanvasId });
   assert.equal((await patchItem(shortcut, { data: { targetCanvasId: id('c_') } })).status, 400);
   const response = await write('PATCH', '/api/items', {
-    updates: [{ id: shortcut.id, data: { targetCanvasId: obsolete.data.childCanvasId } }],
+    updates: [{ id: shortcut.id, data: { targetCanvasId: [obsolete.data.childCanvasId] } }],
   });
   assert.equal(response.status, 400);
   assert.equal((await readCard(shortcut)).data.targetCanvasId, current.data.childCanvasId);
 
   assert.equal((await patchItem(shortcut, { data: { targetCanvasId: next.data.childCanvasId } })).status, 200);
   assert.equal((await readCard(shortcut)).data.targetCanvasId, next.data.childCanvasId);
+});
+
+test('legacy shortcut targets round-trip through creation and edits', async () => {
+  const board = await postItem('board', { title: 'Installation schedule' });
+  const alternate = await postItem('board', { title: 'Delivery dates' });
+  const targetCanvasId = [board.data.childCanvasId];
+  const data = { targetCanvasId };
+  const creation = await write('POST', '/api/item', { canvasId: home, type: 'shortcut', data });
+  assert.equal(creation.status, 200);
+  const shortcut = await creation.json();
+  assert.deepEqual(shortcut.data, data);
+  assert.equal((await readCard(shortcut))._target.title, 'Installation schedule');
+
+  const single = await patchItem(shortcut, { x: 240, data });
+  assert.equal(single.status, 200);
+  const moved = await readCard(shortcut);
+  assert.equal(moved.x, 240);
+  assert.deepEqual(moved.data, data);
+
+  for (const [x, target] of [
+    [360, targetCanvasId],
+    [480, [alternate.data.childCanvasId]],
+  ]) {
+    const bulk = await write('PATCH', '/api/items', {
+      updates: [{ id: shortcut.id, x, data: { targetCanvasId: target } }],
+    });
+    assert.equal(bulk.status, 200);
+    const saved = await readCard(shortcut);
+    assert.equal(saved.x, x);
+    assert.deepEqual(saved.data, data);
+  }
+
+  const invalid = { targetCanvasId: [board.data.childCanvasId, alternate.data.childCanvasId] };
+  assert.equal((await write('POST', '/api/item', { canvasId: home, type: 'shortcut', data: invalid })).status, 400);
+  assert.equal((await patchItem(shortcut, { x: 600, data: invalid })).status, 400);
+  const bulk = await write('PATCH', '/api/items', { updates: [{ id: shortcut.id, x: 600, data: invalid }] });
+  assert.equal(bulk.status, 400);
+  const saved = await readCard(shortcut);
+  assert.equal(saved.x, 480);
+  assert.deepEqual(saved.data, data);
 });
 
 // #239: an unchanged child link is accepted even when stored in an older shape.
@@ -129,6 +169,12 @@ test('single and bulk edits accept an unchanged legacy child link', async () => 
   assert.equal(canvas.icon, 'clock');
   assert.equal(canvas.color, 'green');
 
+  const cleared = await patchItem(board, { color: null, data: { title: null, icon: null } });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual((await cleared.json()).data, { childCanvasId, title: null, icon: null });
+  const reloaded = await fetch(`${base}/api/canvas/${board.data.childCanvasId}`);
+  assert.deepEqual((await reloaded.json()).canvas, { ...canvas, color: null });
+
   const bulk = await write('PATCH', '/api/items', { updates: [{ id: board.id, x: 400, data: { childCanvasId } }] });
   assert.equal(bulk.status, 200);
   const saved = await readCard(board);
@@ -141,13 +187,15 @@ test('board metadata edits require a live saved child', async () => {
   const board = await postItem('board', { title: 'Fixture locations' }, project.data.childCanvasId);
   const row = stmt.getItem.get(board.id);
   for (const childCanvasId of [{}, id('c_')]) {
-    const broken = { ...row, data: JSON.stringify({ childCanvasId }) };
+    const data = { childCanvasId, title: null, icon: null };
+    const broken = { ...row, data: JSON.stringify(data) };
     stmt.updateItem.run(broken);
 
     for (const edit of [
       { data: { title: 'Updated locations' } },
       { data: { icon: 'lightbulb' } },
       { color: 'green' },
+      { color: null },
     ]) {
       const response = await patchItem(board, { x: 360, ...edit });
       assert.equal(response.status, 400);
@@ -155,11 +203,11 @@ test('board metadata edits require a live saved child', async () => {
       assert.deepEqual(stmt.getItem.get(board.id), broken);
     }
 
-    const move = await patchItem(board, { x: 360 });
+    const move = await patchItem(board, { x: 360, data: { title: null, icon: null } });
     assert.equal(move.status, 200);
     const saved = await move.json();
     assert.equal(saved.x, 360);
-    assert.deepEqual(saved.data, { childCanvasId });
+    assert.deepEqual(saved.data, data);
   }
 });
 

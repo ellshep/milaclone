@@ -13,7 +13,7 @@ const {
   rootCanvasId,
   rowToItem,
   saveItem,
-  storedChildCanvasId,
+  canvasLinkId,
   breadcrumb,
   itemsForCanvas,
   RICH_TYPES,
@@ -61,15 +61,18 @@ function badParent(parentItemId, canvasId, selfId, selfType) {
   return !p || p.type !== 'column' || p.canvasId !== canvasId || p.id === selfId;
 }
 
+function shortcutTarget(data) {
+  const targetCanvasId = canvasLinkId(data, 'targetCanvasId');
+  return targetCanvasId && stmt.getCanvas.get(targetCanvasId);
+}
+
 function itemLinkError(it, data) {
   if (!data || typeof data !== 'object') return null;
   if (Object.hasOwn(data, 'childCanvasId') && !isDeepStrictEqual(data.childCanvasId, it.data?.childCanvasId)) {
     return 'bad childCanvasId';
   }
-  if (it.type === 'shortcut' && Object.hasOwn(data, 'targetCanvasId')) {
-    if (typeof data.targetCanvasId !== 'string' || !stmt.getCanvas.get(data.targetCanvasId)) {
-      return 'bad targetCanvasId';
-    }
+  if (it.type === 'shortcut' && Object.hasOwn(data, 'targetCanvasId') && !shortcutTarget(data)) {
+    return 'bad targetCanvasId';
   }
   return null;
 }
@@ -110,7 +113,7 @@ router.get('/api/canvas/:id', (req, res) => {
     if (it.type === 'board' && it.data && it.data.childCanvasId) return Object.assign({}, it, childFields(it));
     // A shortcut shows its target board, or null once that board is trashed.
     if (it.type === 'shortcut') {
-      const t = it.data && stmt.getCanvas.get(it.data.targetCanvasId);
+      const t = shortcutTarget(it.data);
       return Object.assign({}, it, {
         _target: t ? { title: t.title, color: t.color, icon: t.icon || 'layout-grid' } : null,
       });
@@ -142,7 +145,7 @@ router.post('/api/item', (req, res) => {
   if (badParent(b.parentItemId, b.canvasId, null, b.type || 'note')) {
     return res.status(400).json({ error: 'bad parentItemId' });
   }
-  if (b.type === 'shortcut' && !stmt.getCanvas.get(b.data && b.data.targetCanvasId)) {
+  if (b.type === 'shortcut' && !shortcutTarget(b.data)) {
     return res.status(400).json({ error: 'bad targetCanvasId' });
   }
 
@@ -198,10 +201,10 @@ router.patch('/api/item/:id', (req, res) => {
   const linkError = itemLinkError(it, b.data);
   if (linkError) return res.status(400).json({ error: linkError });
   const { title, icon } = b.data || {};
-  const editsTitleOrIcon = title !== undefined || icon !== undefined;
+  const editsTitleOrIcon = title != null || icon != null;
   let childCanvas;
   if (it.type === 'board' && (b.color !== undefined || editsTitleOrIcon)) {
-    const childCanvasId = storedChildCanvasId(it.data);
+    const childCanvasId = canvasLinkId(it.data, 'childCanvasId');
     childCanvas = childCanvasId && stmt.getCanvas.get(childCanvasId);
     if (!childCanvas) return res.status(400).json({ error: 'bad childCanvasId' });
   }
