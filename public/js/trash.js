@@ -2,6 +2,7 @@
 
 import { state } from './state.js';
 import { api } from './api.js';
+import { acceptCachedRead } from './connection.js';
 import { lucideEl, refreshIcons, toast, ago } from './util.js';
 import { forgetUndo } from './editing.js';
 import { reloadView } from './nav.js';
@@ -50,12 +51,16 @@ function row(entry) {
   return li;
 }
 
+let loadSeq = 0;
 async function load() {
-  const r = await api.trash();
+  const seq = ++loadSeq;
+  const r = await api.trash({ deferCache: true });
+  if (seq !== loadSeq) return;
   if (!r) {
     toast('Could not load the trash — check your connection');
     return;
   }
+  acceptCachedRead(r);
   const items = r.items || [];
   el('trashList').replaceChildren(...items.map(row));
   el('trashEmptyNote').hidden = items.length > 0;

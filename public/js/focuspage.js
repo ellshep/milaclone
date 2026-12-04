@@ -104,15 +104,13 @@ function currentDoneRow(row) {
   const matches = tasks.filter(task => task.id === row.id);
   const exact = matches.find(task => task.listId === row.listId);
   if (exact) return exact;
-  if (tasksTruncated) return row;
-  const moved = matches.filter(
-    task =>
-      task.movedFrom === row.listId &&
-      Number.isFinite(task.movedAt) &&
-      task.movedAt > (row.movedAt ?? 0) &&
-      (task.createdAt ?? null) === (row.createdAt ?? null)
+  const moves = matches.filter(
+    task => Number.isFinite(task.movedAt) && task.movedAt > (row.movedAt ?? 0) && task.createdAt === row.createdAt
   );
-  if (moved.length === 1) return moved[0];
+  const direct = moves.filter(task => task.movedFrom === row.listId);
+  if (direct.length === 1) return direct[0];
+  // When only the most recent hop is known, keep the warning named, not on a guessed row.
+  if (tasksTruncated || moves.length) return row;
 }
 
 function showList(view, request, { batch, reconciling = false }) {

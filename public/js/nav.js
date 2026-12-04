@@ -21,6 +21,7 @@ import { acceptCachedRead } from './connection.js';
 // A later call wins: fast Back presses can overlap, and a stale fetch finishing
 // last must not push its board back over the newer one.
 let navSeq = 0;
+let reloadSeq = 0;
 let navTarget = null; // the board being opened, which may not be state.view yet
 export async function openCanvas(id, { replace = false } = {}) {
   const seq = ++navSeq;
@@ -56,8 +57,12 @@ export async function openCanvas(id, { replace = false } = {}) {
 // Re-fetch the current board after a server-side change (paste, restore) without
 // moving the camera.
 export async function reloadView() {
-  const v = await api.canvas(state.view.canvas.id, { deferCache: true });
-  if (v.error) return;
+  const id = state.view.canvas.id;
+  const nav = navSeq;
+  const hash = location.hash;
+  const seq = ++reloadSeq;
+  const v = await api.canvas(id, { deferCache: true });
+  if (v.error || seq !== reloadSeq || nav !== navSeq || hash !== location.hash || state.view.canvas?.id !== id) return;
   acceptCachedRead(v);
   state.view = v;
   render();

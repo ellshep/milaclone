@@ -126,8 +126,11 @@ function normTask(t) {
   };
 }
 
+let loadSeq = 0;
 async function load() {
+  const seq = ++loadSeq;
   const r = await api.todos({ deferCache: true });
+  if (seq !== loadSeq) return;
   qn.rootCanvasId = r.rootCanvasId;
   if (saves.pending()) return; // a local edit is still in flight — keep ours
   acceptCachedRead(r);

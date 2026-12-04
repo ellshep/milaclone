@@ -150,6 +150,22 @@ describe('openCanvas', () => {
 });
 
 describe('reloadView', () => {
+  // Issue #243: a cache result that the board discards must not show the banner.
+  it.each(['navigation', 'a newer reload'])('discards a cached reload superseded by %s', async supersededBy => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    const delayed = Promise.withResolvers();
+    fetch.mockReturnValueOnce(delayed.promise);
+    const older = reloadView();
+    if (supersededBy === 'navigation') await openCanvas(RECIPES.canvas.id);
+    else await reloadView();
+
+    const current = state.view;
+    delayed.resolve(Response.json({ ...HOME, items: [] }, { headers: { 'X-Mila-Cache': 'hit' } }));
+    await older;
+    expect(state.view).toBe(current);
+    expect(isOffline()).toBe(false);
+  });
+
   it('shows the server copy of the current board without moving the camera', async () => {
     await openCanvas(HOME.canvas.id, { replace: true });
     state.cam = { x: -300, y: 40, scale: 2 };

@@ -116,9 +116,9 @@ export const api = {
     return write('/api/items/move', json('POST', body));
   },
   // null when the server can't be reached or errors.
-  async trash() {
+  async trash(options) {
     try {
-      return await readJSON('/api/trash', { requireOk: true });
+      return await readJSON('/api/trash', { ...options, requireOk: true });
     } catch {
       return null;
     }
