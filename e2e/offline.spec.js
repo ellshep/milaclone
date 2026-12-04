@@ -88,20 +88,26 @@ test('announces a failed Search read inside the active dialog', async ({ page, c
   await expect(banner(page)).toHaveCount(1);
 
   const cdp = await context.newCDPSession(page);
-  const liveStatuses = async () => {
+  const liveStatus = async () => {
     const { nodes } = await cdp.send('Accessibility.getFullAXTree');
-    return nodes.filter(
+    const statuses = nodes.filter(
       node =>
         !node.ignored &&
         node.role?.value === 'status' &&
         node.properties?.some(p => p.name === 'live' && p.value.value === 'polite')
     );
+    expect(statuses).toHaveLength(1);
+    const [status] = statuses;
+    return { status, parent: nodes.find(node => node.nodeId === status.parentId) };
   };
-  expect(await liveStatuses()).toHaveLength(1);
+  expect((await liveStatus()).parent).toMatchObject({ role: { value: 'dialog' }, name: { value: 'Search' } });
   await dialog.evaluate(el => el.close());
   await expect(dialog).toBeHidden();
   await expect(banner(page)).toContainText('Offline');
-  expect(await liveStatuses()).toHaveLength(1);
+  const { status } = await liveStatus();
+  const { node } = await cdp.send('DOM.describeNode', { backendNodeId: status.backendDOMNodeId });
+  const id = node.attributes.indexOf('id');
+  expect(node.attributes.slice(id, id + 2)).toEqual(['id', 'offline-banner']);
 });
 
 test.describe('Offline banner on a narrow phone', () => {

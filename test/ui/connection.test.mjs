@@ -113,3 +113,44 @@ it('keeps the banner when a health check and a read complete after a second offl
   window.dispatchEvent(new Event('online'));
   await vi.waitFor(() => expect(status().textContent).toBe(''));
 });
+
+it.each(['before', 'after'])('ignores a pre-outage read that fails %s the recovery probe returns', async order => {
+  let failRead, finishProbe;
+  const read = new Promise((_, reject) => (failRead = reject));
+  const probe = new Promise(resolve => (finishProbe = resolve));
+  vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(read).mockReturnValueOnce(probe);
+
+  const pending = readJSON('/api/todos');
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('online'));
+
+  const error = new TypeError('The old request lost its connection');
+  const recovery = async () => {
+    finishProbe(Response.json({ ok: true }));
+    await vi.waitFor(() => expect(status().textContent).toBe(''));
+  };
+  if (order === 'after') await recovery();
+  failRead(error);
+  await expect(pending).rejects.toBe(error);
+  if (order === 'before') {
+    expect(status().textContent).toMatch(/^Offline/);
+    await recovery();
+  }
+  expect(status().textContent).toBe('');
+});
+
+it.each([
+  ['503', { status: 503 }],
+  ['cached response', { headers: { 'X-Mila-Cache': 'hit' } }],
+])('ignores an older %s after a fresh read while already online', async (_name, init) => {
+  let finishRead;
+  const oldRead = new Promise(resolve => (finishRead = resolve));
+  const data = { lists: [] };
+  vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(oldRead).mockResolvedValueOnce(Response.json(data));
+
+  const pending = readJSON('/api/todos');
+  await expect(readJSON('/api/todos')).resolves.toEqual(data);
+  finishRead(Response.json(data, init));
+  await expect(pending).resolves.toEqual(data);
+  expect(status().textContent).toBe('');
+});

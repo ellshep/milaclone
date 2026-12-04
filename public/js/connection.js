@@ -12,30 +12,31 @@ banner.id = 'offline-banner';
 const mount = document.querySelector('[data-connection-banner]') ?? document.body;
 mount.prepend(banner);
 
-let outage = 0;
+let sequence = 0;
+let statusEpoch = 0;
 
 export function connectionEpoch() {
-  return outage;
+  return ++sequence;
 }
 
 export function isOffline() {
   return banner.textContent !== '';
 }
 
-function showStatus(text) {
+function showStatus(epoch, text) {
+  if (epoch < statusEpoch) return;
+  statusEpoch = epoch;
+  if (banner.textContent === text) return;
   banner.textContent = text;
   for (const status of dialogStatuses) status.textContent = text;
 }
 
-export function setOffline() {
-  outage++;
-  if (isOffline()) return;
-  showStatus('Offline — changes will save when you reconnect. Keep this tab open.');
+export function setOffline(epoch = connectionEpoch()) {
+  showStatus(epoch, 'Offline — changes will save when you reconnect. Keep this tab open.');
 }
 
-export function setOnline(epoch = outage) {
-  if (epoch !== outage || !isOffline()) return;
-  showStatus('');
+export function setOnline(epoch = connectionEpoch()) {
+  showStatus(epoch, '');
 }
 
 export async function readJSON(url, { requireOk = false } = {}) {
@@ -43,12 +44,12 @@ export async function readJSON(url, { requireOk = false } = {}) {
   try {
     const response = await fetch(url);
     const unavailable = response.status >= 500 || response.headers.get('X-Mila-Cache') === 'hit';
-    if (unavailable) setOffline();
+    if (unavailable) setOffline(epoch);
     const data = requireOk && !response.ok ? null : await response.json();
     if (!unavailable) setOnline(epoch);
     return data;
   } catch (error) {
-    setOffline();
+    setOffline(epoch);
     throw error;
   }
 }
@@ -68,7 +69,7 @@ async function checkConnection() {
   }
 }
 
-window.addEventListener('offline', setOffline);
+window.addEventListener('offline', () => setOffline());
 window.addEventListener('online', checkConnection);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') void checkConnection();

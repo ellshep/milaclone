@@ -86,6 +86,25 @@ it('an upload with an interrupted body rejects and leaves the existing banner vi
   expect(bannerText()).toBe('');
 });
 
+it('returns a late PATCH failure for the queue to retry without undoing a newer recovery', async () => {
+  let respond;
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockReturnValueOnce(new Promise(resolve => (respond = resolve)))
+      .mockResolvedValueOnce(Response.json({ rootCanvasId: 'home' }))
+  );
+  window.dispatchEvent(new Event('offline'));
+  const pending = api.patch('i_1', { data: { text: 'Keep this edit' } });
+  await expect(api.root()).resolves.toEqual({ rootCanvasId: 'home' });
+  expect(bannerText()).toBe('');
+
+  respond(Response.json({ error: 'busy' }, { status: 503 }));
+  await expect(pending).resolves.toBeNull();
+  expect(bannerText()).toBe('');
+});
+
 describe.each(Object.keys(calls))('api.%s', name => {
   beforeEach(async () => {
     vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ ok: true })));

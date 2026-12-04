@@ -30,7 +30,7 @@ async function write(url, init) {
   } catch {
     /* unreachable or invalid response: reported below */
   }
-  setOffline();
+  setOffline(epoch);
   return null;
 }
 
