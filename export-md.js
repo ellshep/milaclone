@@ -1,6 +1,6 @@
 'use strict';
 
-const { stmt, itemsForCanvas } = require('./db');
+const { stmt, itemsForCanvas, storedChildCanvasId } = require('./db');
 const { isBlank, isDone } = require('./tasklist');
 
 // A board as Markdown in the shape scripts/import-milanote-md.js reads back:
@@ -82,13 +82,8 @@ function exportMarkdown(canvasId, origin = '') {
     const items = itemsForCanvas(c.id);
     const lines = ['# ' + (oneLine(c.title) || 'Board'), ''];
     for (const it of items.filter(i => !i.parentItemId).sort(readingOrder)) {
-      if (it.type === 'board') {
-        const childId = it.data.childCanvasId;
-        if (!seen.has(childId)) {
-          seen.add(childId);
-          boards.push(childId);
-        }
-      }
+      const child = it.type === 'board' ? storedChildCanvasId(it.data) : null;
+      if (child) boards.push(child);
       const cards = it.type === 'column' ? items.filter(k => k.parentItemId === it.id).sort((a, b) => a.y - b.y) : [it];
       for (const k of cards) lines.push(...cardLines(k, origin));
     }
@@ -97,7 +92,9 @@ function exportMarkdown(canvasId, origin = '') {
   const out = section(canvas);
   for (let i = 0; i < boards.length; i++) {
     const c = stmt.getCanvas.get(boards[i]); // boards found below are appended as we go
-    if (c) out.push(...section(c));
+    if (!c || seen.has(c.id)) continue;
+    seen.add(c.id);
+    out.push(...section(c));
   }
   return (
     out
