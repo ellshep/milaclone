@@ -147,9 +147,11 @@ run first, the last 30 kept. The dry run prints the planned moves as
 `→ List: task - reason` and the log entry it would write, and writes neither. The ranker rewrites the whole card each night, so edits to it don't last:
 text above the first run, lists and quotes are dropped.
 
-To undo a filing move, get the task's id and `moved.from` from
-`GET /api/tasks` and pass that source list id as `listId`. The ranker leaves
-the returned task in the Inbox.
+You can undo filing this way only if it is still the task's most recent move.
+Check that `GET /api/tasks` reports `moved.by: "ranker"` and that `moved.from`
+is the Inbox list id. Then send `moved.from` as `listId`. The ranker leaves
+the returned task in the Inbox. If the task moved again, `moved.from` refers
+to that later move's source, not the original filing source.
 
 ```bash
 curl -sS -X PATCH "https://mila.<tailnet>.ts.net/api/tasks/<task id>" \
