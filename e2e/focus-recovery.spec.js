@@ -14,6 +14,50 @@ const {
   watchFocusRead,
 } = require('./focus-response-fixtures');
 
+// Issue #243: replacing a Focus row on refresh must not strand later orders.
+test('Focus reconciles orders after Refresh replaces a row with its pointer still down', async ({ page }) => {
+  const refreshed = [books, milk, rent];
+  const resetOrder = [milk, rent, { ...books, tier: 'queue' }];
+  let tasks = [books, rent, milk];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus#list');
+  const rentRow = page.getByRole('listitem').filter({ hasText: rent.text });
+  const grip = rentRow.locator('.grip');
+  await expect(grip).toBeVisible();
+
+  const refreshing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const read = await refreshing.promise;
+  const box = await grip.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(rentRow).toHaveClass(/dragging/);
+  await page.mouse.move(1, box.y);
+  await read.fulfill({ json: { tasks: refreshed } });
+  const titles = page.locator('#list .row-title');
+  await expect(titles).toHaveText([books.text, milk.text, rent.text]);
+
+  // Keyboard commands still work while the pointer is down outside the list.
+  const resetting = Promise.withResolvers();
+  await page.route('**' + orderWrite, route => {
+    const { ids } = route.request().postDataJSON();
+    if (!ids.length) return resetting.resolve(route);
+    expect(ids).toEqual([books.id, rent.id]);
+    tasks = [books, { ...rent, tier: 'placed' }, milk];
+    return route.fulfill({ json: { tasks } });
+  });
+  await page.getByRole('button', { name: 'Reset order' }).press('Enter');
+  const reset = await resetting.promise;
+  const reordered = page.waitForResponse(r => r.url().endsWith(orderWrite));
+  await rentRow.press('Alt+ArrowUp');
+  await reordered;
+  tasks = resetOrder;
+  await reset.fulfill({ json: { tasks } });
+  await expect(titles).toHaveText([milk.text, rent.text, books.text]);
+  await page.mouse.up();
+});
+
 test('Focus rereads once overlapping order writes have headers even while their bodies stall', async ({ page }) => {
   const queue = [milk, rent, { ...books, tier: 'queue' }];
   let serverTasks = [books, milk, rent];

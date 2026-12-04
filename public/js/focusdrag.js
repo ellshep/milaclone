@@ -4,7 +4,7 @@
 const EDGE = 64;
 
 export function attachFocusDrag(listEl, { onDrop, onEnd }) {
-  let drag = null; // { li, id, x, y, startY, target, raf }
+  let drag = null;
 
   function clearMarks() {
     for (const n of listEl.querySelectorAll('.drop-before, .drop-after'))
@@ -35,14 +35,23 @@ export function attachFocusDrag(listEl, { onDrop, onEnd }) {
     drag.raf = requestAnimationFrame(scrollFrame);
   }
 
-  function endDrag(drop) {
-    if (!drag) return;
-    const { li, id, target, raf } = drag;
-    cancelAnimationFrame(raf);
+  function cancelDrag() {
+    if (!drag) return null;
+    const ended = drag;
+    const { li, grip, pointerId, raf } = ended;
     drag = null;
+    cancelAnimationFrame(raf);
+    if (grip.hasPointerCapture(pointerId)) grip.releasePointerCapture(pointerId);
     li.classList.remove('dragging');
     li.style.transform = '';
     clearMarks();
+    return ended;
+  }
+
+  function endDrag(drop) {
+    const ended = cancelDrag();
+    if (!ended) return;
+    const { id, target } = ended;
     if (drop && target) onDrop(id, target.li.dataset.id, target.after);
     onEnd();
   }
@@ -54,7 +63,16 @@ export function attachFocusDrag(listEl, { onDrop, onEnd }) {
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
     li.classList.add('dragging');
-    drag = { li, id: li.dataset.id, x: e.clientX, y: e.clientY, startY: e.clientY + scrollY, target: null };
+    drag = {
+      li,
+      grip,
+      pointerId: e.pointerId,
+      id: li.dataset.id,
+      x: e.clientX,
+      y: e.clientY,
+      startY: e.clientY + scrollY,
+      target: null,
+    };
     drag.raf = requestAnimationFrame(scrollFrame);
   });
   listEl.addEventListener('pointermove', e => {
@@ -69,5 +87,5 @@ export function attachFocusDrag(listEl, { onDrop, onEnd }) {
     if (e.key === 'Escape') endDrag(false);
   });
 
-  return () => drag !== null;
+  return { isDragging: () => drag !== null, cancelDrag };
 }

@@ -98,11 +98,7 @@ async function load({ reconciling = false } = {}) {
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
   const batch = reconciling ? orderBatch : committedOrder.batch;
-  const preserveList =
-    reconcileOrder ||
-    reconciliationRequest !== 0 ||
-    committedOrder.request > appliedListRequest ||
-    [...orderWrites].some(write => write.committedAt);
+  const preserveList = reconcileOrder || reconciliationRequest !== 0 || committedOrder.request > appliedListRequest;
   if (reconciling) reconciliationRequest = request;
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
@@ -140,6 +136,8 @@ function refreshAfterOverlappingWrites() {
 function render({ preserveActions = false, snapshotAccepted = false } = {}) {
   const m = mode();
   const focused = preserveActions && document.activeElement.closest('#list .row, #three .task');
+  // Replacing or hiding the captured grip ends the drag without dropping it.
+  const interruptedDrag = cancelDrag();
   document.body.dataset.mode = m;
   for (const b of document.querySelectorAll('[data-mode-link]')) {
     b.setAttribute('aria-current', String(b.dataset.modeLink === m));
@@ -162,6 +160,7 @@ function render({ preserveActions = false, snapshotAccepted = false } = {}) {
     const row = rows.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`);
     (m === 'three' ? row?.querySelector('.tab') : row)?.focus({ preventScroll: true });
   }
+  if (interruptedDrag) refreshAfterOverlappingWrites();
 }
 
 // ---- Three ---------------------------------------------------------------------
@@ -381,7 +380,7 @@ async function saveOrder(ids) {
   }
 }
 
-const isDragging = attachFocusDrag(listEl, {
+const { isDragging, cancelDrag } = attachFocusDrag(listEl, {
   onDrop(id, targetId, after) {
     const ids = placementAfterDrop(tasks, id, targetId, after);
     if (ids) saveOrder(ids);
