@@ -77,6 +77,18 @@ async function countFocusReads(page) {
   return () => reads.evaluate(count => count.value);
 }
 
+async function captureDoneRequests(page) {
+  return page.evaluateHandle(() => {
+    const fetch = window.fetch.bind(window);
+    const requests = [];
+    window.fetch = (...args) => {
+      if (args[0].endsWith('/done')) requests.push(args[0]);
+      return fetch(...args);
+    };
+    return requests;
+  });
+}
+
 module.exports = {
   focusRead,
   orderWrite,
@@ -87,4 +99,5 @@ module.exports = {
   holdResponseBodies,
   watchFocusRead,
   countFocusReads,
+  captureDoneRequests,
 };

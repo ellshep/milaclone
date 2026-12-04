@@ -17,7 +17,7 @@
 
 import { connectionEpoch, readJSON, setOnline } from './connection.js';
 import { attachFocusDrag } from './focusdrag.js';
-import { renderFocusRings } from './focusrings.js';
+import { focusHolds, renderFocusRings, ringKey } from './focusrings.js';
 import { dueLabel, isFixed, placementAfterDrop } from './focusorder.js';
 
 const HOLD_MS = 900; // the ring's charge; focus.css reads it as --hold
@@ -46,7 +46,7 @@ let orderRefreshFailed = false;
 let listRequest = 0;
 let lastListSuccess = 0;
 let appliedListRequest = 0;
-const holds = new Map(); // task id → { at, timer } while its ring is held down
+const holds = focusHolds({ holdMs: HOLD_MS, tapMs: TAP_MS, onFinish: finish, onEnd: refreshAfterOverlappingWrites });
 const doneFailures = new Map();
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 let writingDone = 0;
@@ -63,7 +63,7 @@ let deferredRingOrder = false;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
 const hasUnconfirmedOrder = () => [...orderWrites].some(write => !write.committedAt);
-const busyForReconciliation = () => saving || hasUnconfirmedOrder() || holds.size || isDragging();
+const busyForReconciliation = () => saving || hasUnconfirmedOrder() || holds.size() || isDragging();
 const orderCovered = write => write.committedAt > 0 && write.committedAt <= appliedListRequest;
 
 function el(tag, cls, text) {
@@ -106,8 +106,12 @@ function showList(view, request, { batch, reconciling = false }) {
   if (!reconciliationRequest) deferredList = null;
   tasks = view.tasks;
   tasksTruncated = view.counts?.open > tasks.length;
-  if (!tasksTruncated) {
-    for (const id of doneFailures.keys()) if (!tasks.some(task => task.id === id)) doneFailures.delete(id);
+  if (doneFailures.size) {
+    const titles = new Map(tasks.map(task => [ringKey(task), task.text]));
+    for (const key of doneFailures.keys()) {
+      if (titles.has(key)) doneFailures.set(key, titles.get(key));
+      else if (!tasksTruncated) doneFailures.delete(key);
+    }
   }
   appliedListRequest = request;
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
@@ -123,7 +127,7 @@ function showList(view, request, { batch, reconciling = false }) {
 }
 
 async function load({ reconciling = false } = {}) {
-  if (holds.size || saving) return;
+  if (holds.size() || saving) return;
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
   const batch = reconciling ? orderBatch : committedOrder.batch;
@@ -174,8 +178,8 @@ function render() {
   const focused = document.activeElement.closest(m === 'three' ? '#three .task' : '#list .row');
   // Replacing or hiding the captured grip ends the drag without dropping it.
   const interruptedDrag = cancelDrag();
-  const held = holds.size;
-  if (m !== 'three') for (const li of threeEl.children) clearHold(li);
+  const held = holds.size();
+  if (m !== 'three') for (const li of threeEl.children) holds.clear(li);
   document.body.dataset.mode = m;
   for (const b of document.querySelectorAll('[data-mode-link]')) {
     b.setAttribute('aria-current', String(b.dataset.modeLink === m));
@@ -192,34 +196,32 @@ function render() {
     deferredRingOrder = renderFocusRings(threeEl, tasks.slice(0, 3), {
       buildTask,
       meta,
-      isHeld: li => holds.has(li.dataset.id),
-      clearHold,
+      isHeld: holds.has,
+      clearHold: holds.clear,
     });
   } else {
     deferredRingOrder = false;
     renderList();
   }
-  if (focused) {
-    const rows = m === 'three' ? threeEl : listEl;
-    const row = rows.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`);
-    (m === 'three' ? row?.querySelector('.tab') : row)?.focus({ preventScroll: true });
-  }
-  if (interruptedDrag || holds.size < held) refreshAfterOverlappingWrites();
+  if (focused && m === 'list') {
+    listEl.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`)?.focus({ preventScroll: true });
+  } else if (focused?.isConnected) focused.querySelector('.tab').focus({ preventScroll: true });
+  if (interruptedDrag || holds.size() < held) refreshAfterOverlappingWrites();
 }
 
 // ---- Three ---------------------------------------------------------------------
 
 function renderDoneFailures() {
-  const shown = mode() === 'three' ? tasks.slice(0, 3) : [];
+  const shown = mode() === 'three' ? tasks.slice(0, 3).map(ringKey) : [];
   doneErrorsEl.textContent = [...doneFailures]
-    .filter(([id]) => !shown.some(task => task.id === id))
-    .map(([id, title]) => `${tasks.find(task => task.id === id)?.text ?? title} — ${DONE_REJECTED}`)
+    .filter(([key]) => !shown.includes(key))
+    .map(([, title]) => `${title} — ${DONE_REJECTED}`)
     .join(' ');
   doneErrorsEl.hidden = !doneErrorsEl.textContent;
 }
 
 function meta(task) {
-  if (doneFailures.has(task.id)) return el('p', 'meta due overdue', DONE_REJECTED);
+  if (doneFailures.has(ringKey(task))) return el('p', 'meta due overdue', DONE_REJECTED);
   const p = el('p', 'meta');
   const due = dueLabel(task);
   if (due) p.append(el('span', 'due ' + task.tier, due));
@@ -230,36 +232,14 @@ function meta(task) {
 function buildTask(task) {
   const li = el('li', 'task');
   li.dataset.id = task.id;
+  li.dataset.key = ringKey(task);
   li.style.setProperty('--hold', `${HOLD_MS}ms`);
   const body = el('div', 'body');
   body.append(el('p', 'title', task.text), meta(task));
   const tab = el('button', 'tab');
   tab.type = 'button';
   tab.innerHTML = TAB;
-  tab.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    tab.setPointerCapture(e.pointerId);
-    startHold(li);
-  });
-  tab.addEventListener('pointerup', () => stopHold(li));
-  tab.addEventListener('pointercancel', () => stopHold(li));
-  tab.addEventListener('keydown', e => {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
-    e.preventDefault();
-    if (!e.repeat) startHold(li);
-  });
-  tab.addEventListener('keyup', e => {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
-    e.preventDefault();
-    stopHold(li);
-  });
-  tab.addEventListener('blur', () => stopHold(li));
-  tab.addEventListener('contextmenu', e => e.preventDefault()); // a long press is ours
-  // Screen readers activate with a click that no pointer or key made (detail 0):
-  // there's no way to hold, so finish at once.
-  tab.addEventListener('click', e => {
-    if (e.detail === 0 && !holds.has(li.dataset.id)) finish(li);
-  });
+  holds.bind(li, tab);
   const hint = el('span', 'hint', 'Hold to finish');
   hint.setAttribute('aria-hidden', 'true');
   const act = el('div', 'act');
@@ -268,40 +248,11 @@ function buildTask(task) {
   return li;
 }
 
-function startHold(li) {
-  const id = li.dataset.id;
-  if (holds.has(id) || li.classList.contains('charged')) return;
-  li.classList.remove('hinting');
-  li.classList.add('holding');
-  const timer = setTimeout(() => finish(li), HOLD_MS);
-  holds.set(id, { at: performance.now(), timer });
-}
-
-function clearHold(li) {
-  const hold = holds.get(li.dataset.id);
-  if (!hold) return;
-  clearTimeout(hold.timer);
-  holds.delete(li.dataset.id);
-  li.classList.remove('holding');
-  return hold;
-}
-
-// Let go early: the ring drains back. A tap shows "Hold to finish" for a moment.
-function stopHold(li) {
-  const hold = clearHold(li);
-  if (!hold) return;
-  if (performance.now() - hold.at < TAP_MS) {
-    li.classList.add('hinting');
-    setTimeout(() => li.classList.remove('hinting'), 1800);
-  }
-  refreshAfterOverlappingWrites();
-}
-
 const pause = ms => new Promise(r => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms));
 
 async function finish(li) {
-  const id = li.dataset.id;
-  clearHold(li);
+  const { id, key } = li.dataset;
+  holds.clear(li);
   li.classList.remove('hinting');
   li.classList.add('charged');
   navigator.vibrate?.(20);
@@ -329,13 +280,13 @@ async function finish(li) {
   saving--;
   if (!ok) {
     li.classList.remove('charged');
-    const task = tasks.find(t => t.id === id);
+    const task = tasks.find(t => ringKey(t) === key);
     if (task || loadFailed || tasksTruncated)
-      doneFailures.set(id, task?.text ?? li.querySelector('.title').textContent);
-    if (task) threeEl.querySelector(`[data-id="${CSS.escape(id)}"] .meta`)?.replaceWith(meta(task));
+      doneFailures.set(key, task?.text ?? li.querySelector('.title').textContent);
+    if (task) threeEl.querySelector(`[data-key="${CSS.escape(key)}"] .meta`)?.replaceWith(meta(task));
     renderDoneFailures();
   } else {
-    doneFailures.delete(id);
+    doneFailures.delete(key);
     tasks = tasks.filter(t => t.id !== id);
     render();
   }

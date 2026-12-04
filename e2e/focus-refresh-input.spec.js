@@ -118,6 +118,53 @@ test('Focus ignores a canceled touch when another touch is dragging', async ({ p
   expect(writes).toEqual([{ ids: [milk.id, books.id] }]);
 });
 
+test('Focus removes both Done rings when a refresh removes tasks with the same ID in different lists', async ({
+  page,
+}) => {
+  const duplicates = [
+    { ...rent, listId: 'household', text: 'Pay home rent' },
+    { ...rent, listId: 'studio', listTitle: 'Studio', text: 'Pay studio rent' },
+  ];
+  let tasks = [...duplicates, milk];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus');
+  const titles = page.locator('#three .title');
+  await expect(titles).toHaveText([duplicates[0].text, duplicates[1].text, milk.text]);
+  tasks = [milk];
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(titles).toHaveText([milk.text]);
+});
+
+test('Focus ignores release of a canceled touch during a replacement Done hold', async ({ page }) => {
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent] } }));
+  await page.route(`**/api/focus/${rent.id}/done`, route => route.fulfill({ json: { ok: true } }));
+  await page.goto('/focus');
+  const ring = page.getByRole('button', { name: `Hold to finish: ${rent.text}` });
+  await expect(ring).toBeVisible();
+  const { x, y, width, height } = await ring.boundingBox();
+  const point = id => ({ id, x: x + width / 2, y: y + height / 2 });
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const held = page.locator('#three .holding .title');
+  await touch('touchStart', point(0));
+  await expect(held).toHaveText(rent.text);
+  await page.getByRole('link', { name: 'List' }).press('Enter');
+  await expect(held).toHaveCount(0);
+  await page.getByRole('link', { name: 'Three' }).press('Enter');
+  await expect(ring).toBeVisible();
+  await touch('touchStart', point(1));
+  await expect(held).toHaveText(rent.text);
+  await touch('touchEnd', point(0));
+  await expect(held).toHaveText(rent.text);
+  const done = page.waitForResponse(response => response.url().endsWith(`/${rent.id}/done`));
+  await page.clock.runFor(950);
+  await done;
+  await touch('touchEnd');
+});
+
 test('Focus warns that the displayed order is stale after an overlapping save cannot be reread', async ({ page }) => {
   const resetOrder = [milk, rent, { ...books, tier: 'queue' }];
   let tasks = [books, milk, rent];

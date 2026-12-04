@@ -12,6 +12,7 @@ const {
   holdResponseBodies,
   watchFocusRead,
   countFocusReads,
+  captureDoneRequests,
 } = require('./focus-response-fixtures');
 
 test('a refresh started during an order response body keeps the committed list if it fails', async ({ page }) => {
@@ -385,7 +386,15 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
       await refresh.click();
       await expect(page.getByRole('listitem').filter({ hasText: renamed })).toBeVisible();
       await expect(updatedWarning).toBeVisible();
-      await page.route(focusRead, route => route.fulfill({ json: { tasks: committed.slice(0, 3) } }), { times: 1 });
+      // When the server returns only the top of the queue, absence is not deletion.
+      const top = committed.slice(0, 3);
+      await page.route(focusRead, route => route.fulfill({ json: { tasks: top, counts: { open: 1001 } } }), {
+        times: 1,
+      });
+      await refresh.click();
+      await expect(page.getByRole('listitem').filter({ hasText: renamed })).toHaveCount(0);
+      await expect(updatedWarning).toBeVisible();
+      await page.route(focusRead, route => route.fulfill({ json: { tasks: top } }), { times: 1 });
       await refresh.click();
       await expect(updatedWarning).toBeHidden();
     } else if (doneTask) {
@@ -403,15 +412,7 @@ test('Focus cancels an early touch hold when a confirmed order removes its ring'
   await recovery.fulfill({ ...unavailable, headers: outcomes[0].headers });
   await outcomes[0].handled;
   await page.route(`**/api/focus/${rent.id}/done`, route => route.fulfill({ status: 400, json: {} }));
-  const doneRequests = await page.evaluateHandle(() => {
-    const fetch = window.fetch.bind(window);
-    const requests = [];
-    window.fetch = (...args) => {
-      if (args[0].endsWith('/done')) requests.push(args[0]);
-      return fetch(...args);
-    };
-    return requests;
-  });
+  const doneRequests = await captureDoneRequests(page);
 
   await page.getByRole('link', { name: 'Three' }).click();
   const button = page.getByRole('button', { name: `Hold to finish: ${rent.text}` });
