@@ -178,8 +178,8 @@ function breadcrumb(canvasId) {
 
 // Older board links can contain one ID in an array. Only a known binding shape
 // should reach a canvas lookup; other malformed links do not resolve.
-function storedChildCanvasId(data) {
-  const link = data && Object.hasOwn(data, 'childCanvasId') ? data.childCanvasId : null;
+function canvasLinkId(data, key) {
+  const link = data && Object.hasOwn(data, key) ? data[key] : null;
   const canvasId = Array.isArray(link) && link.length === 1 ? link[0] : link;
   return typeof canvasId === 'string' ? canvasId : null;
 }
@@ -436,7 +436,7 @@ module.exports = {
   rootCanvasId,
   rowToItem,
   saveItem,
-  storedChildCanvasId,
+  canvasLinkId,
   breadcrumb,
   itemsForCanvas,
   trashItemDeep,
