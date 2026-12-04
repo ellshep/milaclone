@@ -239,6 +239,9 @@ test('overlapping Focus writes reconcile to the committed order', async ({ page 
   await lateFrame;
   await expect(titles).toHaveText([books.text, rent.text, milk.text]);
 
+  // Refresh takes focus; put it back on the row before testing reconciliation.
+  await rentRow.focus();
+  await expect(rentRow).toBeFocused();
   const grip = await rentRow.locator('.grip').boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();
