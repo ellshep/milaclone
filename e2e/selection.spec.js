@@ -62,6 +62,29 @@ test('F3.1 a selection box selects every card it touches; space-drag pans withou
   expect(await page.locator('#world').evaluate(el => el.style.transform)).not.toBe(before);
 });
 
+test('#225 empty canvas shows an arrow until Space is held or a pan starts', async ({ page }) => {
+  const { cards, card } = await threeCards(page);
+  const { x, y } = await card(cards[0]).boundingBox();
+  const cursorAt = (x, y) =>
+    page.evaluate(([x, y]) => getComputedStyle(document.elementFromPoint(x, y)).cursor, [x, y]);
+  const canvasX = x - 8;
+  const pointerY = y + 16;
+
+  await page.mouse.move(canvasX, pointerY);
+  expect(await cursorAt(canvasX, pointerY)).toBe('default');
+  expect(await cursorAt(x + 8, pointerY)).toBe('grab');
+
+  await page.keyboard.down('Space');
+  expect(await cursorAt(canvasX, pointerY)).toBe('grab');
+  await page.mouse.down();
+  await page.mouse.move(canvasX, pointerY + 30);
+  expect(await cursorAt(canvasX, pointerY + 30)).toBe('grabbing');
+  await page.mouse.up();
+  expect(await cursorAt(canvasX, pointerY + 30)).toBe('grab');
+  await page.keyboard.up('Space');
+  expect(await cursorAt(canvasX, pointerY + 30)).toBe('default');
+});
+
 test('F3.1 shift-click adds and removes cards', async ({ page }) => {
   const { cards, card } = await threeCards(page);
   await card(cards[0]).click();
