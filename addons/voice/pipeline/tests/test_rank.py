@@ -242,24 +242,36 @@ def test_filing_log_records_every_inbox_decision_newest_first_and_keeps_30(monke
     assert rank.run(FAKE, client, "one-tier", tz="America/Chicago") == 0
     card = client.log
     assert (card["type"], card["canvasId"], card["data"]["title"]) == ("document", "c_logs", "Filing log")
-    first = rank.log_runs(card["data"]["doc"])[0]
-    assert first["lines"] == ['Moved "Seeds" to Garden: Garden shopping', 'Left "Bins" in the Inbox: no list fits']
     assert "runs" not in card["data"] and card["data"]["filingLog"] is True  # the doc is the only copy
-    assert first["at"].endswith(" CST") and len(first["at"]) == len("2026-11-22 03:00 CST")
-    doc = card["data"]["doc"]["content"]
-    assert [n["type"] for n in doc] == ["heading", "paragraph", "paragraph"]
-    assert card["data"]["text"] == "\n".join([first["at"], *first["lines"]])
+    first_at = card["data"]["doc"]["content"][0]["content"][0]["text"]
+    zone = datetime.now(ZoneInfo("America/Chicago")).tzname()
+    assert first_at.endswith(f" {zone}") and len(first_at) == len("2026-11-22 03:00 CST")
+    first_lines = ['Moved "Seeds" to Garden: Garden shopping', 'Left "Bins" in the Inbox: no list fits']
+    first_nodes = [
+        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": first_at}]},
+        *[{"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in first_lines],
+    ]
+    first_text = "\n".join([first_at, *first_lines])
+    assert card["data"]["doc"] == {"type": "doc", "content": first_nodes}
+    assert card["data"]["text"] == first_text
 
     files(monkeypatch, None, ("Errands", "a bin run"), None)
     assert rank.run(FAKE, client, "one-tier") == 0
-    runs = rank.log_runs(client.log["data"]["doc"])
-    assert [r["lines"] for r in runs] == [
-        ['Left "Seeds" in the Inbox: the model gave no answer for it', 'Moved "Bins" to Errands: a bin run'],
-        first["lines"]]
+    second_at = card["data"]["doc"]["content"][0]["content"][0]["text"]
+    second_lines = ['Left "Seeds" in the Inbox: the model gave no answer for it', 'Moved "Bins" to Errands: a bin run']
+    second_nodes = [
+        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": second_at}]},
+        *[{"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in second_lines],
+    ]
+    second_text = "\n".join([second_at, *second_lines])
+    assert card["data"]["doc"] == {"type": "doc", "content": second_nodes + first_nodes}
+    assert card["data"]["text"] == f"{second_text}\n\n{first_text}"
+
+    monkeypatch.setattr(rank, "stamp", lambda _: second_at)
     for _ in range(29):  # 31 runs in all
         assert rank.run(FAKE, client, "one-tier") == 0
-    runs = rank.log_runs(client.log["data"]["doc"])
-    assert len(runs) == rank.LOG_RUNS and runs[-1]["lines"] != first["lines"]
+    assert card["data"]["doc"] == {"type": "doc", "content": second_nodes * 30}
+    assert card["data"]["text"].split("\n\n") == [second_text] * 30
 
 
 def test_filing_log_explains_what_was_left(monkeypatch):

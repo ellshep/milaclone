@@ -75,21 +75,35 @@ class BoardAPI:
 @pytest.fixture
 def board_api(monkeypatch):
     monkeypatch.setenv("FAKE_LLM_RESPONSE", '{"tasks":[{"n":1,"score":50,"reason":"Mail","move":"none"}]}')
+    monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-22 03:00 UTC")
     return BoardAPI()
 
 
-def test_ranker_creates_logs_on_home_and_reuses_it(board_api):
+def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
     assert board_api.run() == 0
     board, = board_api.items["home"]
     log, = board_api.items["logs"]
     assert board["_childTitle"] == "Logs" and board["_childAgentAccess"]
     assert log["type"] == "document" and log["data"]["filingLog"] is True
     assert log["data"]["title"] == "Filing log"
+    first_nodes = [
+        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-22 03:00 UTC"}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "No Inbox tasks to file."}]},
+    ]
+    first_text = "2026-11-22 03:00 UTC\nNo Inbox tasks to file."
+    assert log["data"]["doc"] == {"type": "doc", "content": first_nodes}
+    assert log["data"]["text"] == first_text
 
     log["data"]["title"] = "Renamed by the owner"
+    monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     assert board_api.run() == 0
     assert board_api.items["home"] == [board] and board_api.items["logs"] == [log]
-    assert len(rank.log_runs(log["data"]["doc"])) == 2
+    assert log["data"]["doc"] == {"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-23 03:00 UTC"}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "No Inbox tasks to file."}]},
+        *first_nodes,
+    ]}
+    assert log["data"]["text"] == f"2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n{first_text}"
     assert [(m, p) for m, p, _ in board_api.calls if m != "GET"] == [
         ("PUT", "/api/tasks/rank"), ("POST", "/api/item"), ("PATCH", "/api/canvas/logs"), ("POST", "/api/item"),
         ("PUT", "/api/tasks/rank"), ("PATCH", "/api/item/i_new"),
@@ -99,9 +113,13 @@ def test_ranker_creates_logs_on_home_and_reuses_it(board_api):
 def test_ranker_moves_marked_log_to_oldest_logs_board_with_history(board_api):
     newer = board_api.add_board("newer", 2)
     older = board_api.add_board("older", 1)  # Home's response is in stacking order, not creation order.
-    history = {"at": "2026-11-21 03:00 UTC", "lines": ["Last night's filing"]}
+    history = {"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "Last night's filing"}]},
+    ]}
     legacy = {"id": "i_legacy", "type": "document", "canvasId": "home", "parentItemId": "i_column",
-              "data": {**rank.log_card([history]), "title": "Renamed log"}}
+              "data": {"title": "Renamed log", "filingLog": True, "doc": history,
+                       "text": "2026-11-21 03:00 UTC\nLast night's filing"}}
     personal = {"id": "i_personal", "type": "document", "x": 400, "w": 300,
                 "data": {"title": "Filing log", "text": "Personal notes"}}
     board_api.items["home"].append(legacy)
@@ -111,8 +129,14 @@ def test_ranker_moves_marked_log_to_oldest_logs_board_with_history(board_api):
     assert board_api.items["home"] == [newer, older] and board_api.items["newer"] == []
     assert older["_childAgentAccess"] and not newer["_childAgentAccess"]
     assert board_api.items["older"] == [personal, legacy] and personal["data"]["text"] == "Personal notes"
-    assert len(rank.log_runs(legacy["data"]["doc"])) == 2
-    assert rank.log_runs(legacy["data"]["doc"])[-1] == history
+    assert legacy["data"]["doc"] == {"type": "doc", "content": [
+        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-22 03:00 UTC"}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": "No Inbox tasks to file."}]},
+        *history["content"],
+    ]}
+    assert legacy["data"]["text"] == (
+        "2026-11-22 03:00 UTC\nNo Inbox tasks to file.\n\n2026-11-21 03:00 UTC\nLast night's filing"
+    )
     assert ("POST", "/api/item/i_legacy/move", {"canvasId": "older", "x": 740, "y": 60}) in board_api.calls
     assert not any(method == "POST" and path == "/api/item" for method, path, _ in board_api.calls)
 
