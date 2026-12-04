@@ -3,7 +3,15 @@
 // Issue #243: recovering the Focus list must keep active input and tell the
 // user when the displayed order could not be refreshed.
 const { test, expect } = require('@playwright/test');
-const { focusRead, orderWrite, books, rent, milk, unavailable } = require('./focus-response-fixtures');
+const {
+  focusRead,
+  orderWrite,
+  books,
+  rent,
+  milk,
+  unavailable,
+  captureDoneRequests,
+} = require('./focus-response-fixtures');
 
 test('Focus keeps a retained Done ring held as a completed task fades out', async ({ page }) => {
   await page.clock.install();
@@ -163,6 +171,63 @@ test('Focus ignores release of a canceled touch during a replacement Done hold',
   await page.clock.runFor(950);
   await done;
   await touch('touchEnd');
+});
+
+test('Focus does not send overlapping Done requests to the same task endpoint', async ({ page }) => {
+  const studioRent = { ...rent, listId: 'i_studio', listTitle: 'Studio', text: 'Pay studio rent' };
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent, studioRent] } }));
+  const responding = Promise.withResolvers();
+  await page.route(`**/api/focus/${rent.id}/done`, async route => {
+    await responding.promise;
+    await route.fulfill(unavailable);
+  });
+  await page.goto('/focus');
+  const doneRequests = await captureDoneRequests(page);
+  const clickRing = task =>
+    page.getByRole('button', { name: `Hold to finish: ${task.text}` }).evaluate(el => el.click());
+  await clickRing(rent);
+  await clickRing(studioRent);
+  expect(await doneRequests.jsonValue()).toEqual([`/api/focus/${rent.id}/done`]);
+  responding.resolve();
+});
+
+test('Focus retains the held ring when an in-flight Refresh fails', async ({ page }) => {
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent] } }));
+  await page.route(`**/api/focus/${rent.id}/done`, route => route.fulfill({ json: { ok: true } }));
+  await page.goto('/focus');
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  const refreshing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const refresh = await refreshing.promise;
+  const held = page.locator('#three .holding .title');
+  await page.getByRole('button', { name: `Hold to finish: ${rent.text}` }).focus();
+  await page.keyboard.down('Space');
+  await expect(held).toHaveText(rent.text);
+  await refresh.fulfill(unavailable);
+  await expect(page.getByText("Can't reach the board. Use refresh to try again.")).toBeVisible();
+  await expect(held).toHaveText(rent.text);
+  const done = page.waitForResponse(response => response.url().endsWith(`/${rent.id}/done`));
+  await page.clock.runFor(950);
+  await done;
+  await page.keyboard.up('Space');
+});
+
+test('Focus keeps a main Enter hold when the keypad Enter is released', async ({ page }) => {
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent] } }));
+  await page.route(`**/api/focus/${rent.id}/done`, route => route.fulfill({ json: { ok: true } }));
+  await page.goto('/focus');
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await page.getByRole('button', { name: `Hold to finish: ${rent.text}` }).focus();
+  await page.keyboard.down('Enter');
+  await page.keyboard.press('NumpadEnter');
+  await expect(page.locator('#three .holding .title')).toHaveText(rent.text);
+  const done = page.waitForResponse(response => response.url().endsWith(`/${rent.id}/done`));
+  await page.clock.runFor(950);
+  await done;
+  await page.keyboard.up('Enter');
 });
 
 test('Focus warns that the displayed order is stale after an overlapping save cannot be reread', async ({ page }) => {

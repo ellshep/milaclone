@@ -1,5 +1,5 @@
 // Task IDs can repeat across lists. Keep each retained ring attached to its row.
-export const ringKey = task => JSON.stringify([task.listId ?? '', task.id]);
+export const ringKey = task => JSON.stringify([task.listId, task.id]);
 
 export function renderFocusRings(threeEl, tasks, { buildTask, meta, isHeld, clearHold }) {
   const children = [...threeEl.children];
@@ -42,22 +42,28 @@ export function renderFocusRings(threeEl, tasks, { buildTask, meta, isHeld, clea
 }
 
 // A hold belongs to its ring and to the pointer or key that started it.
-export function focusHolds({ holdMs, tapMs, onFinish, onEnd }) {
+export function focusHolds({ holdMs, tapMs, onFinish, onEnd, canFinish }) {
+  // The Done endpoint takes only a task ID, so two rings cannot own it together.
   const holds = new Map();
+  const holdFor = li => {
+    const hold = holds.get(li.dataset.id);
+    return hold?.li === li ? hold : null;
+  };
+  const available = li => !holds.has(li.dataset.id) && canFinish(li.dataset.id);
 
   function start(li, tab, owner) {
-    if (holds.has(li) || li.classList.contains('charged')) return;
+    if (!available(li)) return;
     if (typeof owner === 'number') tab.setPointerCapture(owner);
     li.classList.remove('hinting');
     li.classList.add('holding');
     const timer = setTimeout(() => onFinish(li), holdMs);
-    holds.set(li, { tab, owner, timer, at: performance.now() });
+    holds.set(li.dataset.id, { li, tab, owner, timer, at: performance.now() });
   }
 
   function clear(li) {
-    const hold = holds.get(li);
+    const hold = holdFor(li);
     if (!hold) return;
-    holds.delete(li);
+    holds.delete(li.dataset.id);
     clearTimeout(hold.timer);
     if (typeof hold.owner === 'number' && hold.tab.hasPointerCapture(hold.owner)) {
       hold.tab.releasePointerCapture(hold.owner);
@@ -66,7 +72,7 @@ export function focusHolds({ holdMs, tapMs, onFinish, onEnd }) {
   }
 
   function stop(li, owner) {
-    const hold = holds.get(li);
+    const hold = holdFor(li);
     if (!hold || hold.owner !== owner) return;
     clear(li);
     if (performance.now() - hold.at < tapMs) {
@@ -86,23 +92,23 @@ export function focusHolds({ holdMs, tapMs, onFinish, onEnd }) {
     tab.addEventListener('keydown', e => {
       if (e.key !== ' ' && e.key !== 'Enter') return;
       e.preventDefault();
-      if (!e.repeat) start(li, tab, e.key);
+      if (!e.repeat) start(li, tab, e.code);
     });
     tab.addEventListener('keyup', e => {
       if (e.key !== ' ' && e.key !== 'Enter') return;
       e.preventDefault();
-      stop(li, e.key);
+      stop(li, e.code);
     });
     tab.addEventListener('blur', () => {
-      const owner = holds.get(li)?.owner;
+      const owner = holdFor(li)?.owner;
       if (typeof owner === 'string') stop(li, owner);
     });
     tab.addEventListener('contextmenu', e => e.preventDefault()); // a long press is ours
     // Screen readers activate with a click that no pointer or key made (detail 0).
     tab.addEventListener('click', e => {
-      if (e.detail === 0 && !holds.has(li) && !li.classList.contains('charged')) onFinish(li);
+      if (e.detail === 0 && available(li)) onFinish(li);
     });
   }
 
-  return { bind, clear, has: li => holds.has(li), size: () => holds.size };
+  return { bind, clear, has: li => holdFor(li) !== null, size: () => holds.size };
 }

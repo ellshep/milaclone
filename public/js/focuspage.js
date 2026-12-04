@@ -46,9 +46,15 @@ let orderRefreshFailed = false;
 let listRequest = 0;
 let lastListSuccess = 0;
 let appliedListRequest = 0;
-const holds = focusHolds({ holdMs: HOLD_MS, tapMs: TAP_MS, onFinish: finish, onEnd: refreshAfterOverlappingWrites });
+const saving = new Set(); // Task IDs with a Done save or completion animation in flight.
+const holds = focusHolds({
+  holdMs: HOLD_MS,
+  tapMs: TAP_MS,
+  onFinish: finish,
+  onEnd: refreshAfterOverlappingWrites,
+  canFinish: id => !saving.has(id),
+});
 const doneFailures = new Map();
-let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 let writingDone = 0;
 const orderWrites = new Set();
 let orderBatch = 0;
@@ -63,7 +69,7 @@ let deferredRingOrder = false;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
 const hasUnconfirmedOrder = () => [...orderWrites].some(write => !write.committedAt);
-const busyForReconciliation = () => saving || hasUnconfirmedOrder() || holds.size() || isDragging();
+const busyForReconciliation = () => saving.size || hasUnconfirmedOrder() || holds.size() || isDragging();
 const orderCovered = write => write.committedAt > 0 && write.committedAt <= appliedListRequest;
 
 function el(tag, cls, text) {
@@ -107,10 +113,10 @@ function showList(view, request, { batch, reconciling = false }) {
   tasks = view.tasks;
   tasksTruncated = view.counts?.open > tasks.length;
   if (doneFailures.size) {
-    const titles = new Map(tasks.map(task => [ringKey(task), task.text]));
-    for (const key of doneFailures.keys()) {
-      if (titles.has(key)) doneFailures.set(key, titles.get(key));
-      else if (!tasksTruncated) doneFailures.delete(key);
+    for (const id of doneFailures.keys()) {
+      const task = tasks.find(task => task.id === id);
+      if (task) doneFailures.set(id, task.text);
+      else if (!tasksTruncated) doneFailures.delete(id);
     }
   }
   appliedListRequest = request;
@@ -127,7 +133,7 @@ function showList(view, request, { batch, reconciling = false }) {
 }
 
 async function load({ reconciling = false } = {}) {
-  if (holds.size() || saving) return;
+  if (holds.size() || saving.size) return;
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
   const batch = reconciling ? orderBatch : committedOrder.batch;
@@ -147,9 +153,9 @@ async function load({ reconciling = false } = {}) {
       return;
     }
     if (loadFailed === false && (preserveList || writingDone)) return;
-    tasks = [];
     loadFailed = true;
-    render();
+    if (tasks.length) renderMessage();
+    else render();
   }
 }
 
@@ -159,7 +165,7 @@ function markOverlappingOrders() {
 }
 
 function refreshAfterOverlappingWrites() {
-  if (deferredRingOrder && !saving) render();
+  if (deferredRingOrder && !saving.size) render();
   if (busyForReconciliation()) return;
   const needsRecovery = reconciliationRequest ? reconciliationRequest < lastListSuccess : recoveringOrder;
   if (reconcileOrder || needsRecovery) {
@@ -212,16 +218,16 @@ function render() {
 // ---- Three ---------------------------------------------------------------------
 
 function renderDoneFailures() {
-  const shown = mode() === 'three' ? tasks.slice(0, 3).map(ringKey) : [];
+  const shown = mode() === 'three' ? tasks.slice(0, 3) : [];
   doneErrorsEl.textContent = [...doneFailures]
-    .filter(([key]) => !shown.includes(key))
+    .filter(([id]) => !shown.some(task => task.id === id))
     .map(([, title]) => `${title} — ${DONE_REJECTED}`)
     .join(' ');
   doneErrorsEl.hidden = !doneErrorsEl.textContent;
 }
 
 function meta(task) {
-  if (doneFailures.has(ringKey(task))) return el('p', 'meta due overdue', DONE_REJECTED);
+  if (doneFailures.has(task.id)) return el('p', 'meta due overdue', DONE_REJECTED);
   const p = el('p', 'meta');
   const due = dueLabel(task);
   if (due) p.append(el('span', 'due ' + task.tier, due));
@@ -256,7 +262,7 @@ async function finish(li) {
   li.classList.remove('hinting');
   li.classList.add('charged');
   navigator.vibrate?.(20);
-  saving++;
+  saving.add(id);
   if (orderWrites.size) markOverlappingOrders();
   writingDone++;
   const cheer = pause(CHEER_MS);
@@ -277,16 +283,16 @@ async function finish(li) {
     li.classList.add('done');
     await pause(FADE_MS);
   }
-  saving--;
+  saving.delete(id);
   if (!ok) {
     li.classList.remove('charged');
-    const task = tasks.find(t => ringKey(t) === key);
+    const task = tasks.find(t => ringKey(t) === key) ?? tasks.find(t => t.id === id);
     if (task || loadFailed || tasksTruncated)
-      doneFailures.set(key, task?.text ?? li.querySelector('.title').textContent);
-    if (task) threeEl.querySelector(`[data-key="${CSS.escape(key)}"] .meta`)?.replaceWith(meta(task));
+      doneFailures.set(id, task?.text ?? li.querySelector('.title').textContent);
+    if (task) threeEl.querySelector(`[data-key="${CSS.escape(ringKey(task))}"] .meta`)?.replaceWith(meta(task));
     renderDoneFailures();
   } else {
-    doneFailures.delete(key);
+    doneFailures.delete(id);
     tasks = tasks.filter(t => t.id !== id);
     render();
   }

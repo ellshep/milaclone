@@ -3,9 +3,15 @@
 // Named Focus tasks and transport controls for response-ordering journeys.
 const focusRead = '**/api/focus?limit=all';
 const orderWrite = '/api/focus/order';
-const books = { id: 'return-books', text: 'Return library books', listTitle: 'Library', tier: 'placed' };
-const rent = { id: 'pay-rent', text: 'Pay rent', listTitle: 'Home', tier: 'queue' };
-const milk = { id: 'buy-milk', text: 'Buy milk', listTitle: 'Home', tier: 'queue' };
+const books = {
+  id: 'return-books',
+  text: 'Return library books',
+  listId: 'i_library',
+  listTitle: 'Library',
+  tier: 'placed',
+};
+const rent = { id: 'pay-rent', text: 'Pay rent', listId: 'i_home', listTitle: 'Home', tier: 'queue' };
+const milk = { id: 'buy-milk', text: 'Buy milk', listId: 'i_home', listTitle: 'Home', tier: 'queue' };
 const unavailable = { status: 503, json: { error: 'Service unavailable' } };
 
 async function holdResponseBodies(page, paths, count = 1) {

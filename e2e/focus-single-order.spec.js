@@ -379,7 +379,10 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
       await expect(page.getByText("Couldn't save the new order. Try again.")).toBeVisible();
       await expect(namedWarning).toBeVisible();
       const renamed = 'Pay December rent';
-      const updated = committed.map(task => (task.id === rent.id ? { ...task, text: renamed } : task));
+      // A task keeps its Done feedback when renamed and moved to another list.
+      const updated = committed.map(task =>
+        task.id === rent.id ? { ...task, listId: 'i_bills', text: renamed } : task
+      );
       const refresh = page.getByRole('button', { name: 'Refresh' });
       const updatedWarning = page.getByText(`${renamed} — ${message}`);
       await page.route(focusRead, route => route.fulfill({ json: { tasks: updated } }), { times: 1 });
@@ -388,15 +391,13 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
       await expect(updatedWarning).toBeVisible();
       // When the server returns only the top of the queue, absence is not deletion.
       const top = committed.slice(0, 3);
-      await page.route(focusRead, route => route.fulfill({ json: { tasks: top, counts: { open: 1001 } } }), {
-        times: 1,
-      });
-      await refresh.click();
-      await expect(page.getByRole('listitem').filter({ hasText: renamed })).toHaveCount(0);
-      await expect(updatedWarning).toBeVisible();
-      await page.route(focusRead, route => route.fulfill({ json: { tasks: top } }), { times: 1 });
-      await refresh.click();
-      await expect(updatedWarning).toBeHidden();
+      for (const open of [1001, top.length]) {
+        await page.route(focusRead, route => route.fulfill({ json: { tasks: top, counts: { open } } }), { times: 1 });
+        await refresh.click();
+        await expect(page.getByRole('listitem').filter({ hasText: renamed })).toHaveCount(0);
+        if (open > top.length) await expect(updatedWarning).toBeVisible();
+        else await expect(updatedWarning).toBeHidden();
+      }
     } else if (doneTask) {
       await page.route(`**/api/focus/${doneTask.id}/done`, route => route.fulfill({ json: { ok: true } }), {
         times: 1,
