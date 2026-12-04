@@ -71,16 +71,17 @@ test('filing log creation grants access only to a new empty canvas', async () =>
   const view = (await get(childPath(created.body))).body;
   assert.equal(view.canvas.agentAccess, true);
   assert.deepEqual(view.items, []);
+  await call('DELETE', itemPath(privateBoard));
 });
 
-test('adopting a Logs board records identity and preserves a later owner block', async () => {
+test('ordinary edits leave the selected Logs board and its owner block intact', async () => {
   const home = (await get('/api/root')).body.rootCanvasId;
-  const board = (await post('/api/item', { canvasId: home, type: 'board', data: { title: 'Logs' } })).body;
+  const [board] = (await get(`/api/canvas/${home}`)).body.items;
   const adopt = { filingLog: true };
   await patch(childPath(board), { agentAccess: true });
   assert.equal((await patch(childPath(board), adopt)).status, 401);
   const adopted = await patch(childPath(board), adopt, token);
-  assert.equal(adopted.status, 200);
+  assert.equal(adopted.status, 400);
   assert.equal(adopted.body.filingLogDestination, undefined);
   assert.equal((await get(childPath(board))).body.canvas.agentAccess, true);
 
@@ -99,9 +100,36 @@ test('adopting a Logs board records identity and preserves a later owner block',
     parentCanvasId: home,
     agentAccess: false,
   });
-  assert.equal((await patch(childPath(board), { ...adopt, agentAccess: true }, token)).status, 200);
+  assert.equal((await patch(childPath(board), { ...adopt, agentAccess: true }, token)).status, 400);
   assert.equal((await get(childPath(board))).body.canvas.agentAccess, false);
   assert.equal((await get(childPath(copy))).body.canvas.agentAccess, false);
+  await call('DELETE', itemPath(copy));
+  await call('DELETE', itemPath(board));
+});
+
+test('stale Logs board choices conflict at the server', async () => {
+  const home = (await get('/api/root')).body.rootCanvasId;
+  const board = { canvasId: home, type: 'board', data: { title: 'Personal' } };
+  const first = (await post('/api/item', board)).body;
+  const second = (await post('/api/item', board)).body;
+  const [older, newer] =
+    first.createdAt < second.createdAt || (first.createdAt === second.createdAt && first.id < second.id)
+      ? [first, second]
+      : [second, first];
+  assert.equal((await state()).body.filingLogTarget, null);
+  await patch(childPath(newer), { title: 'Logs', agentAccess: true });
+  assert.equal((await post('/api/item', { ...board, data: { title: 'Logs' }, filingLog: true }, token)).status, 409);
+  assert.equal((await state()).body.filingLogTarget, newer.data.childCanvasId);
+
+  const document = { type: 'document', canvasId: newer.data.childCanvasId, data: { filingLog: true } };
+  const untracked = (await post('/api/item', document)).body;
+  await patch(childPath(older), { title: 'Logs', agentAccess: true });
+  assert.equal((await patch(childPath(newer), { filingLog: true, filingLogItemId: untracked.id }, token)).status, 409);
+  assert.equal((await post('/api/item', { ...document, filingLog: true }, token)).status, 409);
+  assert.equal((await state()).body.filingLogDestination, null);
+  assert.equal((await get(`/api/canvas/${home}`)).body.items.length, 2);
+  await call('DELETE', itemPath(older));
+  await call('DELETE', itemPath(newer));
 });
 
 test('a live canonical log can move and cannot be replaced', async () => {
@@ -125,24 +153,58 @@ test('a live canonical log can move and cannot be replaced', async () => {
   const copy = (await post(`${itemPath(log)}/copy`, { canvasId })).body;
   assert.equal((await patch(childPath(board), { filingLog: true, filingLogItemId: copy.id }, token)).status, 409);
   assert.equal((await state()).body.filingLog.id, log.id);
+  assert.equal((await post(movePath, { canvasId: home })).status, 200);
+  assert.deepEqual((await state()).body.filingLog, { id: log.id, canvasId: home, agentAccess: false });
+  assert.equal((await post(movePath, move, token)).body.data.text, 'Original history');
 
   const other = (await post('/api/item', { canvasId: home, type: 'board', data: { title: 'Logs' } })).body;
   await patch(childPath(other), { agentAccess: true });
-  assert.equal((await patch(childPath(other), { filingLog: true }, token)).status, 200);
-  await patch(childPath(board), { title: 'Archive', agentAccess: false });
+  await patch(childPath(board), { title: 'Archive' });
   const nextMove = { ...move, canvasId: other.data.childCanvasId };
+  assert.equal((await state()).body.filingLogTarget, nextMove.canvasId);
+  await patch(childPath(board), { agentAccess: false });
   assert.equal((await post(movePath, nextMove, token)).status, 409);
   assert.deepEqual((await state()).body.filingLog, { id: log.id, canvasId, agentAccess: false });
-  await patch(childPath(board), { agentAccess: true });
-  assert.equal((await post(movePath, nextMove, token)).body.id, log.id);
+  assert.equal((await state()).body.filingLogDestination.id, canvasId);
 
   assert.equal((await call('DELETE', itemPath(log))).status, 200);
-  replacement.canvasId = nextMove.canvasId;
+  assert.equal((await post('/api/item', { ...replacement, canvasId: nextMove.canvasId }, token)).status, 409);
   const newLog = await post('/api/item', replacement, token);
   assert.equal(newLog.status, 200);
+  assert.deepEqual((await state()).body.filingLog, { id: newLog.body.id, canvasId, agentAccess: false });
+  assert.deepEqual((await get(childPath(other))).body.items, []);
+
+  const newMovePath = `${itemPath(newLog.body)}/move`;
+  await post(newMovePath, { canvasId: other.data.childCanvasId });
+  assert.equal(
+    (await patch(itemPath(newLog.body), { filingLog: true, data: { text: 'Unexpected' } }, token)).status,
+    409
+  );
+  await patch(childPath(board), { agentAccess: true });
+  assert.equal((await post(newMovePath, nextMove, token)).status, 409);
+  await post(newMovePath, { canvasId: home });
+  assert.equal((await post(newMovePath, nextMove, token)).body.id, newLog.body.id);
+  assert.equal((await state()).body.filingLogDestination.id, nextMove.canvasId);
+
+  await patch(childPath(other), { title: 'Archive' });
+  const created = await post(
+    '/api/item',
+    {
+      canvasId: home,
+      type: 'board',
+      data: { title: 'Logs' },
+      filingLog: true,
+      filingLogItemId: newLog.body.id,
+    },
+    token
+  );
+  assert.equal(created.status, 200);
   assert.deepEqual((await state()).body.filingLog, {
     id: newLog.body.id,
-    canvasId: nextMove.canvasId,
+    canvasId: created.body.data.childCanvasId,
     agentAccess: true,
   });
+  const adopted = await patch(childPath(created.body), { filingLog: true, filingLogItemId: newLog.body.id }, token);
+  assert.equal(adopted.status, 200);
+  assert.equal(adopted.body.filingLogDestination, undefined);
 });

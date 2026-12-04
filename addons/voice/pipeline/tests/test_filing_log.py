@@ -22,6 +22,7 @@ class BoardAPI:
         self.documents_created = 0
         self.log_id = None
         self.destination = None
+        self.reject_move = False
 
     def add_board(self, canvas_id, created_at, *, access=False):
         board = {"id": f"i_{canvas_id}", "type": "board", "_childTitle": "Logs", "_childAgentAccess": access,
@@ -38,6 +39,15 @@ class BoardAPI:
                             "agentAccess": board["_childAgentAccess"]}
         return None
 
+    def move_log(self, card_id, position):
+        card = next(it for items in self.items.values() for it in items if it["id"] == card_id)
+        self.items[card["canvasId"]].remove(card)
+        card.update(position, parentItemId=None)
+        self.items[card["canvasId"]].append(card)
+        self.destination = card["canvasId"]
+        self.log_id = card_id
+        return card
+
     def __call__(self, req):
         path = req.url.path
         body = json.loads(req.content) if req.content else None
@@ -52,8 +62,16 @@ class BoardAPI:
                 source = self.board_state(location)
                 log = {"id": self.log_id, "canvasId": location,
                        "agentAccess": bool(source and source["agentAccess"])} if self.log_id else None
+                destination = self.board_state(self.destination)
+                oldest = min((it for it in self.items["home"] if it.get("_childTitle") == "Logs"),
+                             key=lambda it: (it["createdAt"], it["id"]), default=None)
+                if destination and (not destination["agentAccess"] or
+                                    (destination["parentCanvasId"] == "home" and destination["title"] == "Logs")):
+                    target = destination["id"]
+                else:
+                    target = oldest["data"]["childCanvasId"] if oldest and oldest["_childAgentAccess"] else None
                 return httpx.Response(200, json={"rootCanvasId": "home", "filingLog": log,
-                                                 "filingLogDestination": self.board_state(self.destination)})
+                                                 "filingLogDestination": destination, "filingLogTarget": target})
             case "GET", ["tasks", "priorities"]:
                 return httpx.Response(200, json={"text": None})
             case "PUT", ["tasks", "rank"]:
@@ -66,7 +84,10 @@ class BoardAPI:
                 if self.fail_create:
                     return httpx.Response(500, json={"error": "board create failed"})
                 board = self.add_board("logs", 10, access=True)
-                self.destination = "logs"
+                if "filingLogItemId" in body:
+                    self.move_log(body["filingLogItemId"], {"canvasId": "logs", "x": 60, "y": 60})
+                else:
+                    self.destination = "logs"
                 return httpx.Response(200, json=board)
             case "POST", ["item"]:
                 assert body["filingLog"] is True
@@ -75,14 +96,13 @@ class BoardAPI:
                 card.update(id=f"i_log{self.documents_created}", createdAt=100 + self.documents_created)
                 self.items[body["canvasId"]].append(card)
                 self.log_id = card["id"]
+                self.destination = body["canvasId"]
                 return httpx.Response(200, json=card)
             case "POST", ["item", card_id, "move"]:
-                assert body["filingLog"] is True and body["canvasId"] == self.destination
-                card = next(it for items in self.items.values() for it in items if it["id"] == card_id)
-                self.items[card["canvasId"]].remove(card)
-                card.update({key: value for key, value in body.items() if key != "filingLog"}, parentItemId=None)
-                self.items[body["canvasId"]].append(card)
-                self.log_id = card_id
+                assert body["filingLog"] is True
+                if self.reject_move:
+                    return httpx.Response(409, json={"error": "filing log cannot be moved"})
+                card = self.move_log(card_id, {key: value for key, value in body.items() if key != "filingLog"})
                 return httpx.Response(200, json=card)
             case "PATCH", ["canvas", canvas_id] if body.get("filingLog") is True:
                 board = self.board_state(canvas_id)
@@ -92,6 +112,7 @@ class BoardAPI:
                     self.log_id = body["filingLogItemId"]
                 return httpx.Response(200, json=board)
             case "PATCH", ["item", card_id]:
+                assert body["filingLog"] is True
                 card = next(it for items in self.items.values() for it in items if it["id"] == card_id)
                 card["data"].update(body["data"])
                 return httpx.Response(200, json=card)
@@ -143,7 +164,7 @@ def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
     assert not board["_childAgentAccess"]
     methods_and_paths = [(method, path) for method, path, _ in board_api.calls]
     assert methods_and_paths.count(("GET", "/api/canvas/home")) == 1
-    assert methods_and_paths.count(("GET", "/api/canvas/logs")) == 3
+    assert methods_and_paths.count(("GET", "/api/canvas/logs")) == 2
     assert ("PATCH", "/api/canvas/logs") not in methods_and_paths
     assert methods_and_paths.count(("POST", "/api/item")) == 3
 
@@ -300,6 +321,53 @@ def test_supported_formatting_preserves_the_existing_run(board_api):
         ]},
     ]
     assert log["data"]["text"].endswith("Previous\nfiling")
+
+
+@pytest.mark.parametrize("source", ["home", "archive"])
+def test_moved_canonical_log_only_returns_from_home(board_api, capsys, monkeypatch, source):
+    board_api.add_board("archive", 1, access=True)["_childTitle"] = "Archive"
+    assert board_api.run() == 0
+    log, = board_api.items["logs"]
+    old_data = deepcopy(log["data"])
+    board_api.items["logs"].remove(log)
+    log["canvasId"] = source
+    board_api.items[source].append(log)
+    capsys.readouterr()
+    board_api.calls.clear()
+    monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
+
+    assert board_api.run() == 0
+    output = capsys.readouterr().out
+    if source == "home":
+        assert board_api.items["logs"] == [log]
+        assert log["data"]["text"] == f"2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n{old_data['text']}"
+        assert 'rank.log_failed' not in output
+    else:
+        assert board_api.items["archive"] == [log] and board_api.items["logs"] == []
+        assert log["data"] == old_data
+        assert 'rank.log_failed' in output and 'rank.done' in output
+        assert all("/api/canvas/archive" != path for _, path, _ in board_api.calls)
+
+
+def test_rejected_move_then_trash_keeps_replacement_on_blocked_destination(board_api, capsys):
+    original = board_api.add_board("original", 1, access=True)
+    board_api.add_board("other", 2, access=True)
+    assert board_api.run() == 0
+    log, = board_api.items["original"]
+    original["_childTitle"] = "Archive"
+    board_api.reject_move = True
+
+    assert board_api.run() == 0
+    assert 'rank.log_failed' in capsys.readouterr().out
+    assert board_api.items["original"] == [log]
+    assert board_api.items["other"] == []
+
+    original["_childAgentAccess"] = False
+    board_api.items["original"].clear()
+    assert board_api.run() == 0
+    replacement, = board_api.items["original"]
+    assert replacement["id"] != log["id"]
+    assert board_api.items["other"] == [] and not original["_childAgentAccess"]
 
 
 @pytest.mark.parametrize("has_tasks", [True, False])
