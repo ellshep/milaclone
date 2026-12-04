@@ -71,7 +71,7 @@ test('a save from before #124 cannot put the discarded move fields back on a tas
 test('#124 move normalization preserves known history and drops malformed fields', () => {
   const partial = { from: 'i_inbox', at: '1700000000000', by: 'api', reason: [], extra: 'ignored' };
   assert.deepEqual(normTask({ moved: partial }).moved, { from: 'i_inbox', at: null, by: 'api', reason: null });
-  assert.equal(normTask({ moved: { from: 1, at: false, by: {}, reason: [] } }).moved, null);
+  assert.equal(normTask({ moved: { from: 1, at: false, reason: [] } }).moved, null);
   assert.equal(normTask({ moved: ['api'] }).moved, null);
 });
 

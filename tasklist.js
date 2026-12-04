@@ -33,7 +33,9 @@ function normMove(move) {
   if (!isObj(move)) return null;
   const from = typeof move.from === 'string' && move.from ? move.from : null;
   const at = Number.isFinite(move.at) ? move.at : null;
-  const by = typeof move.by === 'string' && move.by ? move.by : null;
+  // New moves write strings; older flat imports may carry other JSON values.
+  // Preserve them so the server and voice reader keep their own filing decisions.
+  const by = move.by ?? null;
   const reason = typeof move.reason === 'string' ? move.reason : null;
   return from !== null || at !== null || by !== null || reason !== null ? { from, at, by, reason } : null;
 }
