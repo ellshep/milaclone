@@ -13,9 +13,11 @@ const path = require('path');
 // db.js opens the database on require, so DATA_DIR must point at a temp dir first.
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'board-copymove-'));
 process.env.DATA_DIR = TMP;
+const TOKEN = 'copy-move-test-token';
+process.env.TASK_API_TOKEN = TOKEN;
 
 const express = require('express');
-const { db } = require('../db');
+const { db, stmt } = require('../db');
 const app = express();
 app.use(require('../routes'));
 
@@ -118,6 +120,38 @@ test('copying two connected cards joins the copies with exactly one new line', a
   assert.deepEqual([lines[0].data.from, lines[0].data.to], [{ id: ca.id }, { id: cb.id }]);
   const original = await lineOn(c, line.id);
   assert.deepEqual([original.data.from, original.data.to], [{ id: a.id }, { id: b.id }]);
+});
+
+test('#124 copied to-dos have no move history and document checklists keep their fields', async () => {
+  const canvasId = (await newBoard()).data.childCanvasId;
+  const from = await add(canvasId, { type: 'todo', data: { tasks: [{ text: 'Buy tape' }] } });
+  const to = await add(canvasId, { type: 'todo', data: { tasks: [] } });
+  const taskId = from.data.tasks[0].id;
+  const move = await fetch(base + '/api/tasks/' + taskId, {
+    method: 'PATCH',
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ listId: to.id, moveReason: 'Supplies' }),
+  });
+  assert.equal(move.status, 200);
+  const { task } = await move.json();
+  assert.deepEqual([task.moved.from, task.moved.by, task.moved.reason], [from.id, 'api', 'Supplies']);
+
+  const checklist = await add(canvasId, { type: 'document', data: { tasks: [{ text: 'Check stock', moved: true }] } });
+  const single = await post('/api/item/' + to.id + '/copy', { canvasId });
+  const batch = await post('/api/items/copy', { canvasId, items: [{ id: to.id }, { id: checklist.id }] });
+  assert.equal(single.status, 200);
+  assert.equal(batch.status, 200);
+  const { lists } = (await get('/api/todos')).body;
+  for (const copied of [single.body, batch.body.items[0]]) {
+    const [fresh] = copied.data.tasks;
+    assert.notEqual(fresh.id, taskId);
+    assert.equal(fresh.text, 'Buy tape');
+    assert.equal(fresh.moved, null);
+    const [stored] = JSON.parse(stmt.getItem.get(copied.id).data).tasks;
+    assert.equal(Object.hasOwn(stored, 'moved'), false);
+  }
+  assert.equal(batch.body.items[1].data.tasks[0].moved, true);
+  assert.deepEqual(lists.find(list => list.id === to.id).tasks[0].moved, task.moved);
 });
 
 test('a listed card inside a listed column travels with its column', async () => {

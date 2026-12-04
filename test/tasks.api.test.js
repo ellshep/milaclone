@@ -340,7 +340,7 @@ test('PATCH marks done, pins and edits fields', async testContext => {
   assert.equal((await patch(t.id, { title: '' })).status, 400);
 });
 
-test('M3.1 PATCH listId moves a task to another list and records the move', async () => {
+test('M3.1 PATCH listId moves the task and writes one last-move record (#124)', async () => {
   const canvasId = (await plain('/api/root')).rootCanvasId;
   const item = b =>
     fetch(base + '/api/item', {
@@ -353,14 +353,14 @@ test('M3.1 PATCH listId moves a task to another list and records the move', asyn
   const from = t.listId;
   const stale = (await plain('/api/todos')).lists.find(l => l.id === from).tasks;
 
+  const before = Date.now();
   const r = await patch(t.id, { listId: dest.id, movedBy: 'ranker', moveReason: 'an errand', starred: true });
   assert.equal(r.status, 200);
   assert.equal(r.body.task.listId, dest.id);
   assert.equal(r.body.task.listTitle, 'Errands');
-  assert.equal(r.body.task.movedFrom, from);
-  assert.equal(r.body.task.movedBy, 'ranker');
-  assert.equal(r.body.task.moveReason, 'an errand');
-  assert.ok(Date.now() - r.body.task.movedAt < 5000);
+  const { at, ...move } = r.body.task.moved;
+  assert.deepEqual(move, { from, by: 'ranker', reason: 'an errand' });
+  assert.ok(at >= before && at <= Date.now());
   assert.equal(r.body.task.starred, true); // other fields patch in the same call
   const lists = (await plain('/api/todos')).lists;
   assert.ok(!lists.find(l => l.id === from).tasks.some(x => x.id === t.id), 'gone from the old list');
@@ -380,12 +380,10 @@ test('M3.1 PATCH listId moves a task to another list and records the move', asyn
 
   // moving back defaults movedBy to "api"; the same list is a no-op that keeps the record
   const back = (await patch(t.id, { listId: from })).body.task;
-  assert.equal(back.movedFrom, dest.id);
-  assert.equal(back.movedBy, 'api');
-  assert.equal(back.moveReason, null);
+  assert.deepEqual([back.moved.from, back.moved.by, back.moved.reason], [dest.id, 'api', null]);
   const same = await patch(t.id, { listId: from, movedBy: 'owner' });
   assert.equal(same.status, 200);
-  assert.equal(same.body.task.movedBy, 'api');
+  assert.deepEqual(same.body.task.moved, back.moved);
 
   // the target must be a live to-do list outside Templates
   const tpl = await item({ canvasId, type: 'board', data: { title: 'Templates' } });
