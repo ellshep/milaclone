@@ -197,7 +197,14 @@ router.patch('/api/item/:id', (req, res) => {
   const b = req.body || {};
   const linkError = itemLinkError(it, b.data);
   if (linkError) return res.status(400).json({ error: linkError });
-  const childCanvasId = it.type === 'board' ? storedChildCanvasId(it.data) : null;
+  const { title, icon } = b.data || {};
+  const editsTitleOrIcon = title !== undefined || icon !== undefined;
+  let childCanvas;
+  if (it.type === 'board' && (b.color !== undefined || editsTitleOrIcon)) {
+    const childCanvasId = storedChildCanvasId(it.data);
+    childCanvas = childCanvasId && stmt.getCanvas.get(childCanvasId);
+    if (!childCanvas) return res.status(400).json({ error: 'bad childCanvasId' });
+  }
   for (const k of ['x', 'y', 'w', 'h', 'z']) {
     if (b[k] != null) it[k] = Math.round(b[k]);
   }
@@ -234,24 +241,15 @@ router.patch('/api/item/:id', (req, res) => {
   }
 
   db.transaction(() => {
-    if (b.color !== undefined && childCanvasId) {
-      const c = stmt.getCanvas.get(childCanvasId);
-      if (c) {
-        c.color = b.color;
-        stmt.updateCanvas.run(c);
+    if (childCanvas) {
+      if (b.color !== undefined) childCanvas.color = b.color;
+      if (title != null) childCanvas.title = String(title).slice(0, 200);
+      if (icon != null) childCanvas.icon = String(icon);
+      if (editsTitleOrIcon) {
+        delete it.data.title;
+        delete it.data.icon;
       }
-    }
-    // keep nested board canvas title/icon in sync with the card
-    if (childCanvasId && b.data && (b.data.title != null || b.data.icon != null)) {
-      const c = stmt.getCanvas.get(childCanvasId);
-      if (c) {
-        if (b.data.title != null) c.title = String(b.data.title).slice(0, 200);
-        if (b.data.icon != null) c.icon = String(b.data.icon);
-        stmt.updateCanvas.run(c);
-      }
-      // store title/icon only on the canvas; card reads them from there
-      delete it.data.title;
-      delete it.data.icon;
+      stmt.updateCanvas.run(childCanvas);
     }
     saveItem(it);
   })();
