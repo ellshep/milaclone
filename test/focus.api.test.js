@@ -316,7 +316,7 @@ test('view=digest stops at the three when the rest are neither overdue nor due t
   await json('PUT', '/api/focus/order', { ids: [] });
 });
 
-test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/rank moves them', async () => {
+test('M3.3 nightly filing writes grouped move history (#124) and respects moves back to Inbox', async () => {
   const { rootCanvasId } = (await json('GET', '/api/root')).body;
   const add = title => json('POST', '/api/tasks', { title }, TOKEN);
   const a = (await add('Buy seeds')).body.task;
@@ -326,7 +326,7 @@ test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/
 
   // the focus view marks Inbox rows, so the ranker knows what it may file
   const view = (await json('GET', '/api/focus?limit=all')).body.tasks;
-  assert.equal(view.find(x => x.id === a.id).inbox, true);
+  assert.deepEqual([view.find(x => x.id === a.id).inbox, view.find(x => x.id === a.id).moved], [true, null]);
   assert.equal(
     view.some(x => x.listId === errands.id && x.inbox),
     false
@@ -349,10 +349,8 @@ test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/
   });
   const filed = (await json('GET', '/api/focus?limit=all')).body.tasks.find(x => x.id === a.id);
   assert.equal(filed.listId, errands.id);
-  assert.deepEqual(
-    [filed.movedFrom, filed.movedBy, filed.moveReason, filed.rankScore],
-    [inboxId, 'ranker', 'Garden shopping', 50]
-  );
+  assert.deepEqual([filed.moved.from, filed.moved.by, filed.moved.reason], [inboxId, 'ranker', 'Garden shopping']);
+  assert.equal(filed.rankScore, 50);
 
   // a bad target refuses the whole write: no score, no move
   const before = (await json('GET', '/api/focus?limit=all')).body.tasks.find(x => x.id === b.id);

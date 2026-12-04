@@ -151,7 +151,8 @@ LISTS = {"Garden": "i_garden", "Errands": "i_errands"}
 
 
 def test_files_inbox_tasks_into_one_named_filing_list(monkeypatch):
-    tasks = [task("seeds", "rest", inbox=True), task("shears", "rest", inbox=True, movedBy="api"),
+    tasks = [task("seeds", "rest", inbox=True),
+             task("shears", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "api", "reason": None}),
              task("ink", "rest", listId="i_work"), task("bins", "rest", inbox=True),
              task("milk", "rest", inbox=True), task("rake", "rest", inbox=True, listId="i_garden")]
     client = FakeClient(tasks, lists=LISTS)
@@ -167,8 +168,10 @@ def test_files_inbox_tasks_into_one_named_filing_list(monkeypatch):
 
 
 def test_the_schema_asks_filing_only_for_inbox_candidates():
-    tasks = [task("a", "rest", inbox=True), task("b", "rest"), task("c", "rest", inbox=True, movedBy="api"),
-             task("d", "rest", inbox=True, movedBy="ranker")]
+    # #124: read the mover from the task's last-move group.
+    tasks = [task("Seeds", "rest", inbox=True, moved=None), task("Ink", "rest"),
+             task("Shears", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "api", "reason": None}),
+             task("Compost", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "ranker", "reason": "Garden stock"})]
     assert rank.candidates(tasks) == (1, 4)  # sent back through the API: never again
     schema = rank.build_schema(("Garden",), rank.candidates(tasks))
     assert schema["properties"]["tasks"] == rank.SCHEMA["properties"]["tasks"]  # ranking answers stay lean

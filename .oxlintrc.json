@@ -26,7 +26,7 @@
     },
     {
       "files": ["public/js/quicknotes.js"],
-      "rules": { "max-lines": ["error", { "max": 1029, "skipBlankLines": true, "skipComments": true }] }
+      "rules": { "max-lines": ["error", { "max": 1026, "skipBlankLines": true, "skipComments": true }] }
     },
     {
       "files": ["test/api.test.js"],
