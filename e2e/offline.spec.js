@@ -231,6 +231,14 @@ test('overlapping Focus writes reconcile to the committed order', async ({ page 
   const titles = page.locator('#list .row-title');
   await expect(titles).toHaveText([books.text, rent.text, milk.text]);
 
+  const lateRead = Promise.withResolvers();
+  await page.route(path, route => lateRead.resolve(route), { times: 1 });
+  const lateFrame = page.waitForEvent('console', { predicate: message => message.text() === 'Focus 503 received' });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await (await lateRead.promise).fulfill({ status: 503, json: { error: 'Service unavailable' } });
+  await lateFrame;
+  await expect(titles).toHaveText([books.text, rent.text, milk.text]);
+
   const grip = await rentRow.locator('.grip').boundingBox();
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
   await page.mouse.down();

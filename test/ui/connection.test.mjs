@@ -121,19 +121,25 @@ it.each([
   ['/api/focus?limit=all', () => readJSON('/api/focus?limit=all', { requireOk: true })],
   ['/api/trash', () => api.trash()],
 ])('requires complete JSON for recovery from a non-OK read of %s', async (path, read) => {
+  let stream;
+  const body = new ReadableStream({ start: controller => (stream = controller) });
   const fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(new Response(null, { status: 408 }))
     .mockResolvedValueOnce(new Response('{', { status: 408 }))
-    .mockResolvedValueOnce(Response.json({ error: 'Request timeout' }, { status: 408 }));
+    .mockResolvedValueOnce(new Response(body, { status: 408 }));
   setOffline();
 
   await expect(read()).resolves.toBeNull();
   expect(isOffline()).toBe(true);
   await expect(read()).resolves.toBeNull();
   expect(isOffline()).toBe(true);
+  // A strict caller handles the rejection before the error body arrives.
   await expect(read()).resolves.toBeNull();
-  expect(isOffline()).toBe(false);
+  expect(isOffline()).toBe(true);
+  stream.enqueue(new TextEncoder().encode('{"error":"Request timeout"}'));
+  stream.close();
+  await vi.waitFor(() => expect(isOffline()).toBe(false));
   expect(fetch.mock.calls).toEqual([[path], [path], [path]]);
 });
 

@@ -83,6 +83,7 @@ async function load({ reconciling = false } = {}) {
   if (holds.size || saving) return;
   const request = ++listRequest;
   const pendingOrders = [...orderWrites];
+  const pendingReconciliation = reconcileOrder || reconciliationRequest !== 0;
   if (reconciling) reconciliationRequest = request;
   try {
     const view = await readJSON('/api/focus?limit=all', { requireOk: true });
@@ -93,7 +94,7 @@ async function load({ reconciling = false } = {}) {
       if (request === reconciliationRequest) reconciliationRequest = 0;
       return;
     }
-    if (tasks.length && pendingOrders.some(write => write.committed)) return;
+    if (tasks.length && (pendingReconciliation || pendingOrders.some(write => write.committed))) return;
     tasks = [];
     loadFailed = true;
     render();
@@ -338,7 +339,9 @@ async function saveOrder(ids) {
     orderWrites.delete(write);
   }
   if (rejected) {
-    if (!reconcileOrder && !reconciliationRequest) await load();
+    // A read started before this rejection cannot replace its recovery read.
+    if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
+    else await load();
     showMessage(ORDER_REJECTED);
   }
   refreshAfterOverlappingWrites();

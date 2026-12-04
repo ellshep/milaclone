@@ -58,7 +58,7 @@ export async function readJSON(url, { requireOk = false } = {}) {
     if (unavailable) setOffline(epoch);
     if (requireOk && !response.ok) {
       if (!unavailable)
-        await response.json().then(
+        void response.json().then(
           () => setOnline(epoch, cutoff),
           () => {}
         );

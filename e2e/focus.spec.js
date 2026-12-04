@@ -216,6 +216,45 @@ test('a refresh started during an order response body keeps the committed list i
   await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
 });
 
+test('a rejected Focus reorder reloads even while an earlier reconciliation is pending', async ({ page }) => {
+  const listed = [books, rent, milk];
+  const committed = [milk, { ...books, tier: 'queue' }, rent];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: listed } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+
+  const resetting = Promise.withResolvers();
+  let writes = 0;
+  await page.route('**' + orderWrite, route => {
+    writes++;
+    if (writes === 1) resetting.resolve(route);
+    else if (writes === 2) return route.fulfill({ json: { tasks: [{ ...rent, tier: 'placed' }, books, milk] } });
+    else return route.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+  });
+  const reconciling = Promise.withResolvers();
+  let reads = 0;
+  await page.route(focusRead, route => {
+    if (++reads === 1) reconciling.resolve(route);
+    else return route.fulfill({ json: { tasks: committed } });
+  });
+
+  const row = page.locator('#list .row', { hasText: rent.text });
+  await reset.click();
+  const resetWrite = await resetting.promise;
+  const reordered = page.waitForResponse(r => r.url().endsWith(orderWrite));
+  await row.press('Alt+ArrowUp');
+  await reordered;
+  await resetWrite.fulfill({ json: { tasks: committed } });
+  const staleRead = await reconciling.promise;
+
+  await row.press('Alt+ArrowUp');
+  await expect(page.getByText("Couldn't save the new order. Try again.")).toBeVisible();
+  await staleRead.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+  await expect(page.locator('#list .row-title')).toHaveText([milk.text, books.text, rent.text]);
+  expect(reads).toBe(2);
+});
+
 for (const when of ['during overlapping writes', 'during their reconciliation']) {
   test(`Focus reconciles when Done commits ${when} with its body still pending`, async ({ page }) => {
     const donePath = `/api/focus/${books.id}/done`;
