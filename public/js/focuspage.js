@@ -44,6 +44,7 @@ let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is
 let writingDone = 0;
 const orderWrites = new Set();
 let orderBatch = 0;
+let committedOrderBatch = 0;
 let acceptedOrderBatch = 0;
 let rejectedOrderBatch = -1;
 let reconcileOrder = false;
@@ -83,23 +84,21 @@ function showList(view, request, { batch = 0, reconciling = false } = {}) {
   render({ preserveActions: reconciling });
 }
 
-async function load({ reconciling = false } = {}) {
+async function load({ reconciling = false, preserveList = false } = {}) {
   if (holds.size || saving) return;
   const request = ++listRequest;
-  const batch = reconciling ? orderBatch : 0;
+  // A read can supersede the body of an order already confirmed at its headers.
+  const batch = reconciling ? orderBatch : committedOrderBatch;
   const pendingOrders = [...orderWrites];
-  const pendingReconciliation = reconcileOrder || reconciliationRequest !== 0;
+  preserveList ||= reconcileOrder || reconciliationRequest !== 0;
   if (reconciling) reconciliationRequest = request;
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
     if (request < lastListSuccess) return;
-    if (reconciling) {
-      if (request === reconciliationRequest) reconciliationRequest = 0;
-      return;
-    }
-    if (loadFailed === false && (writingDone || pendingReconciliation || pendingOrders.some(write => write.committed)))
-      return;
+    if (reconciling && request === reconciliationRequest) reconciliationRequest = 0;
+    if (reconciling) return;
+    if (loadFailed === false && (preserveList || writingDone || pendingOrders.some(write => write.committed))) return;
     tasks = [];
     loadFailed = true;
     render();
@@ -337,6 +336,7 @@ async function saveOrder(ids) {
     });
     if (!r.ok) throw new Error(String(r.status));
     write.committed = true;
+    committedOrderBatch = Math.max(committedOrderBatch, batch);
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
     lastListSuccess = listCutoff;
@@ -356,7 +356,7 @@ async function saveOrder(ids) {
     if (!orderWrites.delete(write)) return false;
     // A read started before this rejection cannot replace its recovery read.
     if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
-    else await load();
+    else await load({ preserveList: write.committed });
     if (batch >= acceptedOrderBatch) {
       rejectedOrderBatch = Math.max(rejectedOrderBatch, batch);
       showMessage(ORDER_REJECTED);
