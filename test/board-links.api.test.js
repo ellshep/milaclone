@@ -92,6 +92,25 @@ test('shortcut edits refuse an unknown or trashed target and allow a live target
   assert.equal((await readCard(shortcut)).data.targetCanvasId, next.data.childCanvasId);
 });
 
+// #239: an unchanged child link is accepted even when stored in an older shape.
+test('single and bulk edits accept an unchanged legacy child link', async () => {
+  const board = await postItem('board', { title: 'Delivery schedule' });
+  const childCanvasId = [board.data.childCanvasId];
+  stmt.updateItem.run({ ...stmt.getItem.get(board.id), data: JSON.stringify({ childCanvasId }) });
+
+  const single = await patchItem(board, { x: 360, data: { childCanvasId, title: 'Revised delivery schedule' } });
+  assert.equal(single.status, 200);
+  assert.deepEqual((await single.json()).data.childCanvasId, childCanvasId);
+  const child = await fetch(`${base}/api/canvas/${board.data.childCanvasId}`);
+  assert.equal((await child.json()).canvas.title, 'Revised delivery schedule');
+
+  const bulk = await write('PATCH', '/api/items', { updates: [{ id: board.id, x: 400, data: { childCanvasId } }] });
+  assert.equal(bulk.status, 200);
+  const saved = await readCard(board);
+  assert.equal(saved.x, 400);
+  assert.deepEqual(saved.data.childCanvasId, childCanvasId);
+});
+
 // #239: export must tolerate old data with a board listed under two paths.
 test('Markdown export includes a shared board and its contents once', async () => {
   const project = await postItem('board', { title: 'Kitchen renovation' });
@@ -100,7 +119,14 @@ test('Markdown export includes a shared board and its contents once', async () =
   const quotes = await postItem('board', { title: 'Quotes' }, canvas);
   const shared = await postItem('board', { title: 'Measurements' }, plans.data.childCanvasId);
   await postItem('note', { body: 'Kitchen doorway is 32 inches wide' }, shared.data.childCanvasId);
-  stmt.insertItem.run({ ...stmt.getItem.get(shared.id), id: id('i_'), canvasId: quotes.data.childCanvasId });
+  stmt.insertItem.run({
+    ...stmt.getItem.get(shared.id),
+    id: id('i_'),
+    canvasId: quotes.data.childCanvasId,
+    data: JSON.stringify({ childCanvasId: [shared.data.childCanvasId] }),
+  });
+  const retired = await postItem('board', { title: 'Retired estimates' }, quotes.data.childCanvasId);
+  stmt.updateItem.run({ ...stmt.getItem.get(retired.id), data: JSON.stringify({ childCanvasId: {} }) });
 
   const response = await fetch(`${base}/api/canvas/${canvas}/export.md`);
   assert.equal(response.status, 200);
