@@ -21,6 +21,7 @@ class BoardAPI:
         self.fail_create = False
         self.documents_created = 0
         self.log_id = None
+        self.destination = None
 
     def add_board(self, canvas_id, created_at, *, access=False):
         board = {"id": f"i_{canvas_id}", "type": "board", "_childTitle": "Logs", "_childAgentAccess": access,
@@ -28,6 +29,14 @@ class BoardAPI:
         self.items["home"].append(board)
         self.items[canvas_id] = []
         return board
+
+    def board_state(self, canvas_id):
+        for parent, items in self.items.items():
+            for board in items:
+                if board["type"] == "board" and board["data"]["childCanvasId"] == canvas_id:
+                    return {"id": canvas_id, "parentCanvasId": parent, "title": board["_childTitle"],
+                            "agentAccess": board["_childAgentAccess"]}
+        return None
 
     def __call__(self, req):
         path = req.url.path
@@ -40,8 +49,11 @@ class BoardAPI:
                 assert req.url.params["filingLog"] == "true"
                 location = next((cid for cid, items in self.items.items()
                                  if any(it["id"] == self.log_id for it in items)), None)
-                log = {"id": self.log_id, "canvasId": location} if self.log_id else None
-                return httpx.Response(200, json={"rootCanvasId": "home", "filingLog": log})
+                source = self.board_state(location)
+                log = {"id": self.log_id, "canvasId": location,
+                       "agentAccess": bool(source and source["agentAccess"])} if self.log_id else None
+                return httpx.Response(200, json={"rootCanvasId": "home", "filingLog": log,
+                                                 "filingLogDestination": self.board_state(self.destination)})
             case "GET", ["tasks", "priorities"]:
                 return httpx.Response(200, json={"text": None})
             case "PUT", ["tasks", "rank"]:
@@ -54,7 +66,7 @@ class BoardAPI:
                 if self.fail_create:
                     return httpx.Response(500, json={"error": "board create failed"})
                 board = self.add_board("logs", 10, access=True)
-                board["_filingLogDestination"] = True
+                self.destination = "logs"
                 return httpx.Response(200, json=board)
             case "POST", ["item"]:
                 assert body["filingLog"] is True
@@ -65,15 +77,17 @@ class BoardAPI:
                 self.log_id = card["id"]
                 return httpx.Response(200, json=card)
             case "POST", ["item", card_id, "move"]:
+                assert body["filingLog"] is True and body["canvasId"] == self.destination
                 card = next(it for items in self.items.values() for it in items if it["id"] == card_id)
                 self.items[card["canvasId"]].remove(card)
-                card.update(body, parentItemId=None)
+                card.update({key: value for key, value in body.items() if key != "filingLog"}, parentItemId=None)
                 self.items[body["canvasId"]].append(card)
+                self.log_id = card_id
                 return httpx.Response(200, json=card)
-            case "PATCH", ["item", board_id] if body.get("filingLog") is True:
-                board = next(it for it in self.items["home"] if it["id"] == board_id)
-                assert board["_childAgentAccess"] or board.get("_filingLogDestination")
-                board["_filingLogDestination"] = True
+            case "PATCH", ["canvas", canvas_id] if body.get("filingLog") is True:
+                board = self.board_state(canvas_id)
+                assert board["agentAccess"] or canvas_id == self.destination
+                self.destination = canvas_id
                 if "filingLogItemId" in body:
                     self.log_id = body["filingLogItemId"]
                 return httpx.Response(200, json=board)
@@ -128,9 +142,9 @@ def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
     assert replacement["id"] != log["id"] and replacement["data"]["filingLog"] is True
     assert not board["_childAgentAccess"]
     methods_and_paths = [(method, path) for method, path, _ in board_api.calls]
-    assert methods_and_paths.count(("GET", "/api/canvas/home")) == 3
+    assert methods_and_paths.count(("GET", "/api/canvas/home")) == 1
     assert methods_and_paths.count(("GET", "/api/canvas/logs")) == 3
-    assert ("PATCH", "/api/item/i_logs") not in methods_and_paths
+    assert ("PATCH", "/api/canvas/logs") not in methods_and_paths
     assert methods_and_paths.count(("POST", "/api/item")) == 3
 
 
@@ -165,11 +179,15 @@ def test_ranker_moves_marked_log_to_oldest_logs_board_with_history(board_api, mo
     assert legacy["data"]["text"] == (
         "2026-11-22 03:00 UTC\nNo Inbox tasks to file.\n\n2026-11-21 03:00 UTC\nLast night's filing"
     )
-    assert ("POST", "/api/item/i_legacy/move", {"canvasId": "older", "x": 740, "y": 60}) in board_api.calls
+    assert ("POST", "/api/item/i_legacy/move", {"canvasId": "older", "filingLog": True, "x": 740, "y": 60}) in board_api.calls
 
+    home_copy = {**deepcopy(original_copy), "id": "i_home_copy", "canvasId": "home"}
+    backup = deepcopy(home_copy)
+    board_api.items["home"].append(home_copy)
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     assert board_api.run() == 0
     assert copy == original_copy
+    assert board_api.items["home"] == [newer, older, backup]
     assert legacy["data"]["text"] == (
         "2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n2026-11-22 03:00 UTC\nNo Inbox tasks to file.\n\n"
         "2026-11-21 03:00 UTC\nLast night's filing"
@@ -191,6 +209,7 @@ def test_blocked_logs_is_left_alone_and_new_destination_is_reused(board_api):
     assert log["data"]["filingLog"] is True
 
     board["_childAgentAccess"] = False
+    private["_childAgentAccess"] = True
     assert board_api.run() == 0
     assert log["data"]["text"].count("No Inbox tasks to file.") == 2
     board_api.items["logs"].clear()
@@ -198,12 +217,12 @@ def test_blocked_logs_is_left_alone_and_new_destination_is_reused(board_api):
     replacement, = board_api.items["logs"]
     assert replacement["id"] != log["id"]
     assert board_api.items["home"] == [private, board]
-    assert not board["_childAgentAccess"] and not private["_childAgentAccess"]
+    assert not board["_childAgentAccess"] and private["_childAgentAccess"]
     assert board_api.items["private"] == [personal]
     assert not any(path == "/api/canvas/private" for _, path, _ in board_api.calls)
 
 
-@pytest.mark.parametrize("old_title, destination", [("Logs", "older"), ("Archive", "older"), ("Archive", "logs")])
+@pytest.mark.parametrize("old_title, destination", [("Logs", "newer"), ("Archive", "older"), ("Archive", "logs")])
 def test_original_log_follows_the_oldest_logs_board_after_rename(board_api, monkeypatch, old_title, destination):
     older = board_api.add_board("older", 1, access=True)
     older["_childTitle"] = "Personal"
@@ -214,18 +233,49 @@ def test_original_log_follows_the_oldest_logs_board_after_rename(board_api, monk
     log, = board_api.items["newer"]
     old_id = log["id"]
 
-    if destination == "older":
+    if destination != "logs":
         older["_childTitle"] = "Logs"
     newer["_childTitle"] = old_title
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     assert board_api.run() == 0
-    assert board_api.items["newer"] == []
+    if destination != "newer":
+        assert board_api.items["newer"] == []
     moved, = board_api.items[destination]
     assert moved["id"] == old_id
     assert moved["data"]["text"] == (
         "2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n2026-11-22 03:00 UTC\nNo Inbox tasks to file."
     )
     assert not any(path == "/api/canvas/unrelated" for _, path, _ in board_api.calls)
+
+
+@pytest.mark.parametrize("nested", [True, False])
+def test_blocked_canonical_source_survives_rename_or_nesting(board_api, monkeypatch, nested):
+    original = board_api.add_board("original", 1, access=True)
+    board_api.add_board("other", 2, access=True)
+    assert board_api.run() == 0
+    log, = board_api.items["original"]
+    original["_childAgentAccess"] = False
+    if nested:
+        board_api.items["home"].remove(original)
+        board_api.items["other"].append(original)
+    else:
+        original["_childTitle"] = "Archive"
+
+    board_api.calls.clear()
+    monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
+    assert board_api.run() == 0
+    assert board_api.items["original"] == [log]
+    assert "2026-11-23 03:00 UTC" in log["data"]["text"]
+    assert not original["_childAgentAccess"]
+    assert [(method, path) for method, path, _ in board_api.calls if "/canvas/" in path] == [
+        ("GET", "/api/canvas/original"),
+    ]
+    assert not any(method == "POST" for method, _, _ in board_api.calls)
+
+    original["_childAgentAccess"] = True
+    assert board_api.run() == 0
+    assert not board_api.items["original"]
+    assert board_api.items["other"][-1] == log
 
 
 def test_supported_formatting_preserves_the_existing_run(board_api):
@@ -235,7 +285,7 @@ def test_supported_formatting_preserves_the_existing_run(board_api):
         "doc": {"type": "doc", "content": [
             {"type": "heading", "attrs": {"level": 2}},
             {"type": "paragraph", "content": [
-                {"type": "text", "marks": [{"type": "bold"}], "text": "Previous "},
+                {"type": "text", "marks": [{"type": "bold"}], "text": "Previous"},
                 {"type": "hardBreak"}, {"type": "text", "text": "filing"},
             ]},
             {"type": "blockquote", "content": [{"type": "paragraph"}]},
@@ -245,8 +295,11 @@ def test_supported_formatting_preserves_the_existing_run(board_api):
     assert board_api.run() == 0
     assert log["data"]["doc"]["content"][-2:] == [
         {"type": "heading", "attrs": {"level": 2}},
-        {"type": "paragraph", "content": [{"type": "text", "text": "Previous filing"}]},
+        {"type": "paragraph", "content": [
+            {"type": "text", "text": "Previous"}, {"type": "hardBreak"}, {"type": "text", "text": "filing"},
+        ]},
     ]
+    assert log["data"]["text"].endswith("Previous\nfiling")
 
 
 @pytest.mark.parametrize("has_tasks", [True, False])
@@ -256,6 +309,8 @@ def test_supported_formatting_preserves_the_existing_run(board_api):
     {"type": "doc", "content": []},
     {"type": "doc", "content": [{"type": []}]},
     {"type": "doc", "content": [{"type": "unknownBlock"}]},
+    {"type": "doc", "content": [{"type": "paragraph"}]},
+    {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Last run"}]}]},
     {"type": "doc", "content": [{"type": "paragraph", "content": {}}]},
     {"type": "doc", "content": [{"type": "heading", "content": [{"type": "text", "text": None}]}]},
     {"type": "doc", "content": [{"type": "heading", "content": [{"type": "unknownInline"}]}]},
@@ -278,6 +333,13 @@ def test_malformed_history_is_reported_without_overwriting_it(board_api, capsys,
         ["rank.log_failed", "rank.done"] if has_tasks else ["rank.skip", "rank.log_failed"]
     )
     assert "invalid Filing log" in next(e["error"] for e in events if e["event"] == "rank.log_failed")
+
+
+def test_visible_history_requires_a_run_heading():
+    former_heading = {"type": "paragraph", "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]}
+    decision = {"type": "paragraph", "content": [{"type": "text", "text": "Last night's filing"}]}
+    with pytest.raises(ValueError, match="without run headings"):
+        rank.log_runs({"type": "doc", "content": [former_heading, decision]})
 
 
 @pytest.mark.parametrize("has_tasks", [True, False])

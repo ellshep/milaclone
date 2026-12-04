@@ -282,7 +282,7 @@ def _node_text(node: object, allowed: tuple[str, ...]) -> str:
     text = "".join(_node_text(child, _LOG_CHILDREN.get(kind, ())) for child in content)
     if kind in ("listItem", "taskItem") and content[0]["type"] != "paragraph":
         raise ValueError("invalid Filing log list item")
-    return text
+    return "\n" if kind == "hardBreak" else text
 
 
 def log_runs(doc: dict | None) -> list[dict]:
@@ -292,12 +292,16 @@ def log_runs(doc: dict | None) -> list[dict]:
             or not isinstance(doc.get("content"), list) or not doc["content"]):
         raise ValueError("invalid Filing log document")
     runs = []
+    has_history = False
     for node in doc["content"]:
         text = _node_text(node, _LOG_BLOCKS)
+        has_history |= bool(text.strip()) or node["type"] != "paragraph"
         if node["type"] == "heading":
             runs.append({"at": text, "lines": []})
         elif node["type"] == "paragraph" and runs and text:
             runs[-1]["lines"].append(text)
+    if has_history and not runs:
+        raise ValueError("invalid Filing log history without run headings")
     return runs
 
 
@@ -305,16 +309,22 @@ def log_card(runs: list[dict]) -> dict:
     """The Filing log card's data: the TipTap doc the board shows, and its plain
     text for the snippet, search and export (a document card keeps both itself).
     `filingLog` marks the card as the ranker's."""
-    def node(kind, text, **attrs):  # TipTap rejects an empty text node (an owner-blanked heading)
+    def node(kind, text, **attrs):
+        inline = []
+        for index, part in enumerate(text.split("\n")):
+            if index:
+                inline.append({"type": "hardBreak"})
+            if part:
+                inline.append({"type": "text", "text": part})
         return {"type": kind, **({"attrs": attrs} if attrs else {}),
-                **({"content": [{"type": "text", "text": text}]} if text else {})}
+                **({"content": inline} if inline else {})}
     content, text = [], []
     for r in runs:
         content.append(node("heading", r["at"], level=2))
         content += [node("paragraph", line) for line in r["lines"]]
         text += [r["at"], *r["lines"], ""]
     return {"title": LOG_TITLE, "filingLog": True, "doc": {"type": "doc", "content": content},
-            "text": "\n".join(text).strip()}
+            "text": "\n".join(text[:-1])}
 
 
 def stamp(tz: str) -> str:
@@ -332,6 +342,8 @@ def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) 
         card, logs, items = client.filing_log()
         stored = card.get("data") if card else None
         runs = log_runs(stored.get("doc") if isinstance(stored, dict) else None) if card else []
+        if card and not runs and stored.get("text"):
+            raise ValueError("invalid Filing log history without run headings")
         data = log_card([entry, *runs][:LOG_RUNS])
         if card:
             client.update_item(card["id"], data)

@@ -48,6 +48,19 @@ function auth(req, res, next) {
   next();
 }
 
+function filingLogState(root, boardId, logId) {
+  const board = boardId && stmt.getCanvas.get(boardId);
+  const item = logId && stmt.getItem.get(logId);
+  const source = item && (item.canvasId === boardId ? board : stmt.getCanvas.get(item.canvasId));
+  return {
+    rootCanvasId: root,
+    filingLogDestination: board
+      ? { id: board.id, title: board.title, parentCanvasId: board.parentCanvasId, agentAccess: !!board.agentAccess }
+      : null,
+    filingLog: logId ? { id: logId, canvasId: item?.canvasId ?? null, agentAccess: !!source?.agentAccess } : null,
+  };
+}
+
 // ---- Lists -------------------------------------------------------------------
 // A live to-do card outside Templates, or a 400.
 function targetList(cards, listId) {
@@ -336,3 +349,4 @@ router.patch(
 
 module.exports = router;
 module.exports.taskAuth = auth;
+module.exports.filingLogState = filingLogState;

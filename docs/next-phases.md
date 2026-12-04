@@ -114,7 +114,8 @@ with every add-on off. A box is ticked when its acceptance test lands.
     last 30 runs kept. The ranker moves the original card with its history.
     If the oldest board blocks agents and has never been used for the log,
     the ranker creates a separate Logs board with access enabled. A later
-    owner block stays in effect while the ranker continues writing the log.
+    owner block stays in effect while the ranker continues writing the log,
+    even if its board is renamed or moved off Home.
   - Undo is "Back to Inbox" in the focus page's row menu (F4.3); until that
     ships, the owner drags the task back.
   - Acceptance: a run that moves one task and leaves one writes both to the

@@ -93,35 +93,47 @@ class TasksClient:
         root = self._call("GET", "/api/root", params={"filingLog": "true"})
         home = root["rootCanvasId"]
         tracked = root.get("filingLog")
-        home_items = self._call("GET", f"/api/canvas/{home}").get("items", [])
-        boards = [it for it in home_items if it.get("type") == "board"]
-        managed = {it["data"]["childCanvasId"] for it in boards if it.get("_filingLogDestination")}
-        named = sorted((it for it in boards if it.get("_childTitle") == "Logs"), key=created)
-        board = named[0] if named else None
-        if board and not (board.get("_childAgentAccess") or board.get("_filingLogDestination")):
-            board = next((it for it in named if it.get("_filingLogDestination")), None)
-        if board is None:
-            board = self.add_filing_card(home, "board", {"title": "Logs"}, home_items)
-        logs = board["data"]["childCanvasId"]
-        items = self._call("GET", f"/api/canvas/{logs}").get("items", [])
-        card = marked(home_items)
-        if not card and tracked:
-            source = tracked["canvasId"]
-            source_items = items if source == logs else []
-            if source != logs and source in managed:
-                source_items = self._call("GET", f"/api/canvas/{source}").get("items", [])
+        destination = root.get("filingLogDestination")
+        source = tracked["canvasId"] if tracked else None
+        source_items = []
+        card = None
+        if source:
+            source_items = self._call("GET", f"/api/canvas/{source}").get("items", [])
             card = next((it for it in source_items if it["id"] == tracked["id"] and it["type"] == "document"), None)
-        elif not card:
-            card = marked(items)
-        remember = card and (not tracked or card["id"] != tracked["id"])
-        if remember or not board.get("_filingLogDestination"):
+            if card is None:
+                raise TaskAPIError("canonical filing log is unavailable")
+            if not tracked["agentAccess"]:
+                return card, source, source_items
+
+        sticky = destination and (not destination["agentAccess"] or
+                                  (destination["title"] == "Logs" and destination["parentCanvasId"] == home))
+        home_items = source_items if source == home else []
+        if source != home and (not tracked or not sticky):
+            home_items = self._call("GET", f"/api/canvas/{home}").get("items", [])
+        board = None
+        if sticky:
+            logs = destination["id"]
+        else:
+            board = min((it for it in home_items if it.get("type") == "board" and it.get("_childTitle") == "Logs"),
+                        key=created, default=None)
+            if board and board.get("_childAgentAccess"):
+                logs = board["data"]["childCanvasId"]
+            else:
+                logs = self.add_filing_card(home, "board", {"title": "Logs"}, home_items)["data"]["childCanvasId"]
+                board = None
+
+        items = source_items if source == logs else self._call("GET", f"/api/canvas/{logs}").get("items", [])
+        if not tracked:
+            card = marked(home_items) or marked(items)
+        remember = not tracked and card and card["canvasId"] == logs
+        if board or remember:
             body = {"filingLog": True}
             if remember:
                 body["filingLogItemId"] = card["id"]
-            self._call("PATCH", f"/api/item/{board['id']}", json=body)
+            self._call("PATCH", f"/api/canvas/{logs}", json=body)
         if card and card["canvasId"] != logs:
             card = self._call("POST", f"/api/item/{card['id']}/move",
-                              json={"canvasId": logs, **self._card_position(items)})
+                              json={"canvasId": logs, "filingLog": True, **self._card_position(items)})
         return card, logs, items
 
     def update_item(self, item_id: str, data: dict) -> dict:

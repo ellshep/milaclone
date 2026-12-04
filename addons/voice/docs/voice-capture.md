@@ -143,7 +143,9 @@ stayed. Newest run first, the last 30 kept. The ranker moves the existing card
 and its history to the oldest Logs board on Home if that board already allows
 agents. If the board is blocked and the ranker has never used it, the ranker
 creates a separate, empty Logs board with agent access. Later runs reuse that
-destination even if the owner chooses **Block Agents** or deletes the log card.
+destination while it remains a Logs board on Home, even if the owner chooses
+**Block Agents** or deletes the log card. If a blocked log board is renamed or
+nested, the ranker keeps updating the same card there until agents are allowed.
 The dry run prints the planned moves as `→ List: task - reason` and the log entry
 it would write. The ranker rebuilds the log document on every live run, so
 text above the first run, lists and quotes are dropped.

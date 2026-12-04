@@ -20,7 +20,7 @@ const {
   toRich,
 } = require('./db');
 const { copyItemDeep, moveItemDeep } = require('./copymove');
-const { taskAuth } = require('./tasks-api');
+const { taskAuth, filingLogState } = require('./tasks-api');
 const tasklist = require('./tasklist');
 
 const BOARD_ICONS = [
@@ -92,8 +92,11 @@ function mergeEntries(stored, mine) {
 
 // ---- Canvas ----------------------------------------------------------------
 const filingLogKey = 'filingLogItemId';
-const filingBoardKey = canvasId => `filingLogBoard:${canvasId}`;
-const isFilingBoard = (item, child) => !!child && stmt.getMeta.get(filingBoardKey(child.id))?.value === item.id;
+const filingBoardKey = 'filingLogCanvasId';
+const filingBoardId = () => stmt.getMeta.get(filingBoardKey)?.value;
+const filingLogId = () => stmt.getMeta.get(filingLogKey)?.value;
+const liveFilingLog = () => stmt.getItem.get(filingLogId() ?? null);
+const markedLog = row => row?.type === 'document' && rowToItem(row).data?.filingLog === true;
 const filingLogAuth = (req, res, next) => (req.body?.filingLog === true ? taskAuth(req, res, next) : next());
 
 // A board card shows its child canvas's title, colour, icon, card count and
@@ -106,7 +109,6 @@ function childFields(it) {
     _childColor: child ? child.color : 'slate',
     _childIcon: child ? child.icon || 'layout-grid' : 'layout-grid',
     _childAgentAccess: !!(child && child.agentAccess),
-    _filingLogDestination: isFilingBoard(it, child),
   };
 }
 const canvasOut = c => Object.assign({}, c, { agentAccess: !!c.agentAccess });
@@ -114,11 +116,7 @@ const canvasOut = c => Object.assign({}, c, { agentAccess: !!c.agentAccess });
 router.get('/api/root', (req, res) => {
   const root = rootCanvasId();
   if (req.query.filingLog !== 'true') return res.json({ rootCanvasId: root });
-  taskAuth(req, res, () => {
-    const logId = stmt.getMeta.get(filingLogKey)?.value;
-    const item = logId && stmt.getItem.get(logId);
-    res.json({ rootCanvasId: root, filingLog: logId ? { id: logId, canvasId: item?.canvasId ?? null } : null });
-  });
+  taskAuth(req, res, () => res.json(filingLogState(root, filingBoardId(), filingLogId())));
 });
 
 router.get('/api/canvas/:id', (req, res) => {
@@ -138,9 +136,37 @@ router.get('/api/canvas/:id', (req, res) => {
   res.json({ canvas: canvasOut(canvas), items, breadcrumb: breadcrumb(canvas.id) });
 });
 
-router.patch('/api/canvas/:id', (req, res) => {
+router.patch('/api/canvas/:id', filingLogAuth, (req, res) => {
   const canvas = stmt.getCanvas.get(req.params.id);
   if (!canvas) return res.status(404).json({ error: 'not found' });
+  if (req.body?.filingLog === true) {
+    const { filingLogItemId: itemId } = req.body;
+    if (
+      canvas.id !== filingBoardId() &&
+      (canvas.parentCanvasId !== rootCanvasId() || canvas.title !== 'Logs' || !canvas.agentAccess)
+    ) {
+      return res.status(409).json({ error: 'board is not available for the filing log' });
+    }
+    const canonical = liveFilingLog();
+    if (
+      canonical &&
+      ((itemId !== undefined && itemId !== canonical.id) ||
+        (canonical.canvasId !== canvas.id && !stmt.getCanvas.get(canonical.canvasId)?.agentAccess))
+    ) {
+      return res.status(409).json({ error: 'canonical filing log already exists' });
+    }
+    if (itemId !== undefined) {
+      const log = typeof itemId === 'string' && stmt.getItem.get(itemId);
+      if (!markedLog(log) || log.canvasId !== canvas.id) {
+        return res.status(400).json({ error: 'invalid filing log document' });
+      }
+    }
+    db.transaction(() => {
+      stmt.setMeta.run(filingBoardKey, canvas.id);
+      if (itemId !== undefined) stmt.setMeta.run(filingLogKey, itemId);
+    })();
+    return res.json(canvasOut(canvas));
+  }
   const { title, color, icon, agentAccess } = req.body || {};
   if (typeof title === 'string') canvas.title = title.slice(0, 200);
   if (typeof color === 'string') canvas.color = color;
@@ -163,13 +189,15 @@ router.post('/api/item', filingLogAuth, (req, res) => {
     filingLog &&
     (b.type === 'board'
       ? b.canvasId !== rootCanvasId() || b.data?.title !== 'Logs'
-      : b.type !== 'document' ||
-        b.data?.filingLog !== true ||
-        canvas.title !== 'Logs' ||
-        canvas.parentCanvasId !== rootCanvasId() ||
-        !stmt.getMeta.get(filingBoardKey(canvas.id)))
+      : b.type !== 'document' || b.data?.filingLog !== true || canvas.id !== filingBoardId())
   ) {
     return res.status(400).json({ error: 'invalid filing log item' });
+  }
+  if (filingLog) {
+    const log = liveFilingLog();
+    if (log && (b.type === 'document' || !stmt.getCanvas.get(log.canvasId)?.agentAccess)) {
+      return res.status(409).json({ error: 'canonical filing log already exists' });
+    }
   }
   if (badParent(b.parentItemId, b.canvasId, null, b.type || 'note')) {
     return res.status(400).json({ error: 'bad parentItemId' });
@@ -216,7 +244,7 @@ router.post('/api/item', filingLogAuth, (req, res) => {
       item.data = { childCanvasId: childId };
       if (filingLog) {
         stmt.updateCanvas.run({ ...child, agentAccess: 1 });
-        stmt.setMeta.run(filingBoardKey(childId), item.id);
+        stmt.setMeta.run(filingBoardKey, childId);
       }
     } else if (filingLog) {
       stmt.setMeta.run(filingLogKey, item.id);
@@ -229,35 +257,11 @@ router.post('/api/item', filingLogAuth, (req, res) => {
   res.json(item);
 });
 
-router.patch('/api/item/:id', filingLogAuth, (req, res) => {
+router.patch('/api/item/:id', (req, res) => {
   const row = stmt.getItem.get(req.params.id);
   if (!row) return res.status(404).json({ error: 'not found' });
   const it = rowToItem(row);
   const b = req.body || {};
-  if (b.filingLog === true) {
-    const child = it.type === 'board' && it.data?.childCanvasId && stmt.getCanvas.get(it.data.childCanvasId);
-    const home = rootCanvasId();
-    if (
-      !child ||
-      it.canvasId !== home ||
-      child.parentCanvasId !== home ||
-      child.title !== 'Logs' ||
-      (!child.agentAccess && !isFilingBoard(it, child))
-    ) {
-      return res.status(409).json({ error: 'board is not available for the filing log' });
-    }
-    if (b.filingLogItemId !== undefined) {
-      const log = typeof b.filingLogItemId === 'string' && stmt.getItem.get(b.filingLogItemId);
-      if (!log || log.type !== 'document' || rowToItem(log).data?.filingLog !== true) {
-        return res.status(400).json({ error: 'invalid filing log document' });
-      }
-    }
-    db.transaction(() => {
-      stmt.setMeta.run(filingBoardKey(child.id), it.id);
-      if (b.filingLogItemId !== undefined) stmt.setMeta.run(filingLogKey, b.filingLogItemId);
-    })();
-    return res.json({ ...it, ...childFields(it) });
-  }
   const linkError = itemLinkError(it, b.data);
   if (linkError) return res.status(400).json({ error: linkError });
   const { title, icon } = b.data || {};
@@ -372,12 +376,28 @@ router.post('/api/item/:id/copy', (req, res) => {
   res.json(rowToItem(stmt.getItem.get(newId)));
 });
 
-router.post('/api/item/:id/move', (req, res) => {
+router.post('/api/item/:id/move', filingLogAuth, (req, res) => {
   const t = placeTarget(req, res);
   if (!t) return;
-  const ok = db.transaction(() => moveItemDeep(t.list, t.canvasId))();
+  const filingLog = req.body?.filingLog === true;
+  const itemId = req.params.id;
+  if (filingLog) {
+    const canonical = liveFilingLog();
+    const source = canonical || stmt.getItem.get(itemId);
+    const canMove = canonical
+      ? canonical.id === itemId && !!stmt.getCanvas.get(source.canvasId)?.agentAccess
+      : !filingLogId() && source.canvasId === rootCanvasId() && markedLog(source);
+    if (!canMove || t.canvasId !== filingBoardId()) {
+      return res.status(409).json({ error: 'filing log cannot be moved' });
+    }
+  }
+  const ok = db.transaction(() => {
+    const moved = moveItemDeep(t.list, t.canvasId);
+    if (moved && filingLog) stmt.setMeta.run(filingLogKey, itemId);
+    return moved;
+  })();
   if (!ok) return res.status(400).json({ error: 'cannot move a board inside itself' });
-  res.json(rowToItem(stmt.getItem.get(req.params.id)));
+  res.json(rowToItem(stmt.getItem.get(itemId)));
 });
 
 // Copy or move several cards in one transaction: { canvasId, items: [{ id, x, y }] }.
