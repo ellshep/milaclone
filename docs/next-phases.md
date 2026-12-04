@@ -98,8 +98,7 @@ with every add-on off. A box is ticked when its acceptance test lands.
 
 ## M3 · Filing into lists
 
-- [x] **M3.1 Move in the task API.** `PATCH /api/tasks/:id` accepts `listId`;
-      the move records `moved: { from, at, by, reason }`.
+- [x] **M3.1 [Move in the task API](task-api.md#move-history).**
 - [x] **M3.2 At capture.** Extraction gets the Filing lists as an enum (like
       tags) and files a task only when the speaker names one; ambiguous names
       go to the Inbox.
@@ -111,8 +110,7 @@ with every add-on off. A box is ticked when its acceptance test lands.
     (moved to which list, or left in the Inbox) and the reason. It is board
     content, written through the board's HTTP API: a document card on Home
     titled "Filing log", newest run first, the last 30 runs kept.
-  - Undo is "Back to Inbox" in the focus page's row menu (F4.3); until that
-    ships, the owner drags the task back.
+  - For the current undo procedure, see [Nightly ranking](../addons/voice/docs/voice-capture.md#nightly-ranking).
   - Acceptance: a run that moves one task and leaves one writes both to the
     log with their reasons; a second run adds an entry above the first; the
     31st run drops the oldest.
