@@ -133,7 +133,7 @@ Inbox tasks among those sent for ranking. The app rechecks eligibility when
 it saves the moves in the same transaction as the ranking. See
 [`PUT /api/tasks/rank`](../../../docs/task-api.md#put-apitasksrank--write-the-nightly-ranking).
 
-See the [self-hosting guide](../../../docs/self-hosting.md#deploying-to-the-server)
+Follow the [coordinated upgrade procedure](../../../docs/self-hosting.md#upgrade-move-history-with-voice-enabled)
 when upgrading the app and ranker across the move-history format change.
 
 Each run then writes the **Filing log**, a document card on Home: the run's time

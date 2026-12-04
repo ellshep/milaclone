@@ -129,10 +129,9 @@ time, so `docker compose restart` alone will **not** pick up changes.
 
 Follow [Roll back](#roll-back) before deploying older code, including through
 a revert. When upgrading across [R6](focus-redesign.md#decisions), stop
-Compose watch before switching revisions. With the `voice` profile active,
-stop `ranker` first, then run the full `docker compose up -d --build` to
-upgrade `app` and `ranker` together. The ranker uses the app's move history
-to select filing candidates. Resume watch after the full rebuild.
+Compose watch before switching revisions. If the `voice` profile is active,
+follow [Upgrade move history with voice enabled](#upgrade-move-history-with-voice-enabled).
+Otherwise, resume watch after rebuilding `app`.
 
 Deploy the latest `main` with the script:
 
@@ -178,6 +177,20 @@ docker compose ps                    # app + tailscale both "running"
 curl -s localhost:8182/api/health    # {"ok":true}
 docker compose logs -f app           # ctrl-C to stop following
 ```
+
+### Upgrade move history with voice enabled
+
+The ranker uses the app's move history to select filing candidates. Keep the
+old ranker from running against the upgraded app:
+
+1. If you deploy automatically, stop `milaclone-deploy.timer` before the
+   upgrade lands on `main`. Wait for any active `milaclone-deploy.service`
+   to finish and check that no deploy job is pending.
+2. Stop Compose watch and `docker compose stop ranker` before switching
+   revisions. Keep the `voice` profile active for the full rebuild.
+3. Run `scripts/deploy.sh` for `main`, or check out the target revision and run
+   `docker compose up -d --build`. Confirm the app is healthy and `ranker`
+   restarted from the same revision before resuming automatic deploys or watch.
 
 ### Roll back
 
@@ -313,6 +326,8 @@ sudo systemctl start milaclone-deploy          # deploy now, don't wait for the 
   sudo systemctl start milaclone-deploy.timer   # resume
   ```
 
+- **Move-history upgrade:** if the `voice` profile is enabled, pause the timer
+  before merging the change and follow [Upgrade move history with voice enabled](#upgrade-move-history-with-voice-enabled).
 - **Rollback:** follow [Roll back](#roll-back) before merging a revert that
   crosses a database format change.
 - **Turn it off:** `sudo systemctl disable --now milaclone-deploy.timer`.
