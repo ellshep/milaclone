@@ -62,6 +62,33 @@ it.each([200, 408])('an unmarked HTTP %i read keeps the banner while the browser
   await vi.waitFor(() => expect(status().textContent).toBe(''));
 });
 
+it.each([200, 408])('an unmarked HTTP %i read started offline cannot confirm recovery', async code => {
+  const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  window.dispatchEvent(new Event('offline'));
+  const path = code === 200 ? '/api/root' : '/api/focus?limit=all';
+  const data = code === 200 ? { rootCanvasId: 'home' } : { error: 'Request timeout' };
+  const response = Promise.withResolvers();
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockReturnValueOnce(response.promise)
+    .mockResolvedValueOnce(Response.json({ error: 'Unavailable' }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json(data, { status: code }));
+  const read = () => readJSON(path, { requireOk: code !== 200 });
+  const pending = read();
+
+  browserOnline.mockReturnValue(true);
+  window.dispatchEvent(new Event('online'));
+  await new Promise(resolve => setImmediate(resolve));
+  expect(fetch).toHaveBeenNthCalledWith(2, '/api/health?check', { cache: 'no-store' });
+  response.resolve(Response.json(data, { status: code }));
+  await expect(pending).resolves.toEqual(code === 200 ? data : null);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(status().textContent).toMatch(/^Offline/);
+
+  await read();
+  await vi.waitFor(() => expect(status().textContent).toBe(''));
+});
+
 it('keeps the banner when an older board response finishes after a newer board request fails', async () => {
   let stream;
   const body = new ReadableStream({ start: controller => (stream = controller) });

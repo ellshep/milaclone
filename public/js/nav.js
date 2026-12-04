@@ -25,6 +25,7 @@ let requestSeq = 0;
 let appliedSeq = 0;
 let navTarget = null;
 let pendingOpens = 0;
+let missingOpen = null;
 
 function readSnapshot(id) {
   return api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
@@ -34,13 +35,20 @@ function isStaleSnapshot(id, seq) {
   return id === state.view.canvas?.id && seq < appliedSeq;
 }
 
+function isUsableSnapshot(view) {
+  return view?.canvas && !view.error && !view.errorStatus;
+}
+
 function applySnapshot(id, seq, view) {
-  if (!view?.canvas || view.error || view.errorStatus) return false;
   if (isStaleSnapshot(id, seq)) return false;
   appliedSeq = seq;
   state.view = view;
   acceptCachedRead(view);
   return true;
+}
+
+function matchesOpenHash(id, hash) {
+  return location.hash === hash || location.hash.slice(1) === id;
 }
 
 export async function openCanvas(id, { replace = false } = {}) {
@@ -49,6 +57,7 @@ export async function openCanvas(id, { replace = false } = {}) {
     navTarget = id;
     navSeq = seq;
     pendingOpens = 0;
+    missingOpen = null;
   }
   const nav = navSeq;
   const hashAtStart = location.hash;
@@ -58,26 +67,35 @@ export async function openCanvas(id, { replace = false } = {}) {
   pendingOpens--;
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
-  if (location.hash !== hashAtStart && location.hash.slice(1) !== id) return;
-  const prevId = state.view.canvas?.id;
-  if (view?.errorStatus === 404) {
-    if (isStaleSnapshot(id, seq)) return;
-    if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
-    if (!state.view.canvas) state.view = view;
-    toast('Board not found');
-    return;
+  const matchesHash = matchesOpenHash(id, hashAtStart);
+  const usable = matchesHash && isUsableSnapshot(view);
+  if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq)) {
+    missingOpen = { seq, hash: hashAtStart, view };
   }
-  if (!applySnapshot(id, seq, view)) return;
-  if (prevId !== id) resetFilter(); // a filter belongs to its board
-  state.cam = loadCam(id);
-  selectIds([]);
-  state.editingId = null;
-  closeCtx();
-  renderCrumbs();
-  updateMobileChrome();
-  updateSelectionChrome();
-  render();
-  applyCam();
+  if (pendingOpens === 0 && missingOpen) {
+    const missing = missingOpen;
+    missingOpen = null;
+    if ((!usable || seq < missing.seq) && matchesOpenHash(id, missing.hash) && !isStaleSnapshot(id, missing.seq)) {
+      if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
+      if (!state.view.canvas) state.view = missing.view;
+      toast('Board not found');
+      return;
+    }
+  }
+  if (!usable) return;
+  const prevId = state.view.canvas?.id;
+  if (applySnapshot(id, seq, view)) {
+    if (prevId !== id) resetFilter(); // a filter belongs to its board
+    state.cam = loadCam(id);
+    selectIds([]);
+    state.editingId = null;
+    closeCtx();
+    renderCrumbs();
+    updateMobileChrome();
+    updateSelectionChrome();
+    render();
+    applyCam();
+  }
   const i = (history.state?.i ?? 0) + (replace ? 0 : 1);
   if (location.hash.slice(1) !== id) history[replace ? 'replaceState' : 'pushState']({ i }, '', '#' + id);
 }
@@ -90,7 +108,7 @@ export async function reloadView() {
   const seq = ++requestSeq;
   const view = await readSnapshot(id);
   if (hash !== location.hash || state.view.canvas?.id !== id) return;
-  if (!applySnapshot(id, seq, view)) return;
+  if (!isUsableSnapshot(view) || !applySnapshot(id, seq, view)) return;
   render();
   updateSelectionChrome();
 }

@@ -202,6 +202,65 @@ describe('openCanvas', () => {
     expect(location.hash).toBe('#' + RECIPES.canvas.id);
   });
 
+  it.each([
+    [true, false],
+    [true, true],
+    [false, false],
+    [false, true],
+  ])('resolves a 404 alongside another open (usable: %s, newer settled first: %s)', async (usable, newerFirst) => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    const destination = '#' + RECIPES.canvas.id;
+    history.replaceState({ i: 1 }, '', destination);
+    const missing = Promise.withResolvers();
+    const newer = Promise.withResolvers();
+    fetch.mockReturnValueOnce(missing.promise).mockReturnValueOnce(newer.promise);
+    const firstOpen = openCanvas(RECIPES.canvas.id);
+    const secondOpen = openCanvas(RECIPES.canvas.id);
+    const settleMissing = () => {
+      missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+      return firstOpen;
+    };
+    const settleNewer = () => {
+      newer.resolve(usable ? Response.json(RECIPES) : Response.json({ error: 'Unavailable' }, { status: 503 }));
+      return secondOpen;
+    };
+
+    await (newerFirst ? settleNewer() : settleMissing());
+    expect(location.hash).toBe(destination);
+    await (newerFirst ? settleMissing() : settleNewer());
+    expect(crumbs()).toEqual(usable ? ['Home', 'Recipes'] : ['Home']);
+    expect(location.hash).toBe(usable ? destination : '#' + HOME.canvas.id);
+  });
+
+  it.each([true, false])('corrects the URL after a fresher reload only if the open succeeds (%s)', async succeeds => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    const otherHash = '#' + RECIPES.canvas.id;
+    history.replaceState({ i: 1 }, '', otherHash);
+    const delayed = Promise.withResolvers();
+    fetch.mockReturnValueOnce(delayed.promise);
+    const opening = openCanvas(HOME.canvas.id);
+    await reloadView();
+    const current = state.view;
+    const card = () => document.querySelector('#world [data-id]');
+    const rendered = card();
+    const editingId = HOME.items[0].id;
+    state.editingId = editingId;
+
+    delayed.resolve(
+      succeeds
+        ? Response.json({ ...HOME, items: [] }, { headers: { 'X-Mila-Cache': 'hit' } })
+        : Response.json({ error: 'Unavailable' }, { status: 503 })
+    );
+    await opening;
+    expect(location.hash).toBe(succeeds ? '#' + HOME.canvas.id : otherHash);
+    expect(history.state).toEqual({ i: succeeds ? 2 : 1 });
+    expect(state.view).toBe(current);
+    expect(card()).toBe(rendered);
+    expect(state.editingId).toBe(editingId);
+    expect(isOffline()).toBe(false);
+    state.editingId = null;
+  });
+
   it('falls back from a missing board after the displayed board reloads', async () => {
     await openCanvas(RECIPES.canvas.id, { replace: true });
     const missingId = 'c_trashedBoard1';

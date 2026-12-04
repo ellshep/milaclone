@@ -54,12 +54,13 @@ export function acceptCachedRead(data) {
   if (cachedReads.delete(data)) setOffline(connectionEpoch());
 }
 
-function confirmRead(epoch, cutoff) {
-  if (navigator.onLine !== false) setOnline(epoch, cutoff);
+function confirmRead(epoch, cutoff, startedOnline) {
+  if (startedOnline && navigator.onLine !== false) setOnline(epoch, cutoff);
 }
 
 export async function readJSON(url, { requireOk = false, deferCache = false, includeErrorStatus = false } = {}) {
   const epoch = connectionEpoch();
+  const startedOnline = navigator.onLine !== false;
   try {
     const response = await fetch(url);
     const cutoff = connectionEpoch();
@@ -75,7 +76,7 @@ export async function readJSON(url, { requireOk = false, deferCache = false, inc
             } catch {
               return;
             }
-            confirmRead(epoch, cutoff);
+            confirmRead(epoch, cutoff, startedOnline);
           },
           () => setOffline(epoch)
         );
@@ -85,7 +86,7 @@ export async function readJSON(url, { requireOk = false, deferCache = false, inc
     if (cached) {
       if (!deferCache) setOffline(connectionEpoch());
       else if (data && typeof data === 'object') cachedReads.add(data);
-    } else if (!unavailable) confirmRead(epoch, cutoff);
+    } else if (!unavailable) confirmRead(epoch, cutoff, startedOnline);
     return includeErrorStatus && !response.ok ? { ...data, errorStatus: response.status } : data;
   } catch (error) {
     setOffline(epoch);
