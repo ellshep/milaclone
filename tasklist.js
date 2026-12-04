@@ -22,10 +22,7 @@ const DEFAULTS = {
   noteStyle: {},
   createdAt: null,
   indent: 0,
-  movedFrom: null,
-  movedAt: null,
-  movedBy: null,
-  moveReason: null,
+  moved: null,
 };
 
 const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -44,10 +41,7 @@ function normFields(src) {
     noteStyle: isObj(src.noteStyle) ? src.noteStyle : DEFAULTS.noteStyle,
     createdAt: src.createdAt || null,
     indent: Number.isInteger(src.indent) ? src.indent : DEFAULTS.indent,
-    movedFrom: src.movedFrom || null,
-    movedAt: src.movedAt || null,
-    movedBy: src.movedBy || null,
-    moveReason: src.moveReason || null,
+    moved: isObj(src.moved) ? src.moved : DEFAULTS.moved,
   };
 }
 
@@ -73,10 +67,22 @@ function upgradeTask(t) {
   return { ...rest, status: done ? 'done' : 'open' };
 }
 
+const LEGACY_MOVE_KEYS = ['movedFrom', 'movedAt', 'movedBy', 'moveReason'];
+
+// Boot-time conversion only. A never-moved task can have four null defaults
+// from an old Quick notes save; those aren't a move.
+function upgradeTaskMove(t) {
+  if (!isObj(t) || !LEGACY_MOVE_KEYS.some(k => Object.hasOwn(t, k))) return t;
+  const { movedFrom: from = null, movedAt: at = null, movedBy: by = null, moveReason: reason = null, ...rest } = t;
+  if (!Object.hasOwn(rest, 'moved'))
+    rest.moved = [from, at, by, reason].some(v => v !== null) ? { from, at, by, reason } : null;
+  return rest;
+}
+
 // `statusAt` and `statusReason` belong to the server: a write that changes a
 // task's status stamps `statusAt` with now and drops the reason; any other
-// write keeps the stored ones, whatever the client sent. `before` is the list
-// as stored; a task it doesn't have was open. Returns a new array.
+// write keeps the stored ones, whatever the client sent. Also drops the old
+// move keys on to-do writes. `before` is the stored list; a missing task was open.
 function stampStatus(tasks, before, now) {
   const prev = new Map(before.filter(isObj).map(t => [t.id, t]));
   return tasks.map(t => {
@@ -87,6 +93,8 @@ function stampStatus(tasks, before, now) {
     delete out.stale;
     delete out.statusAt;
     delete out.statusReason;
+    // An open tab from before the move migration must not save the old keys again.
+    for (const key of LEGACY_MOVE_KEYS) delete out[key];
     if ('status' in out && normTask(out).status !== p.status) return { ...out, statusAt: now };
     if (!('status' in out) && stored && 'status' in stored) out.status = stored.status;
     if (p.statusAt !== null || stored?.statusAt === null || p.status === 'done') out.statusAt = p.statusAt;
@@ -137,8 +145,8 @@ const newTask = (fields, taskId, now = Date.now()) => ({ id: taskId, status: 'op
 
 // Moves `task` from list card `from` to the end of list card `to` and records
 // the move on it (M3.1). Callers save both cards.
-function moveTask(from, to, task, movedBy, moveReason = null, now = Date.now()) {
-  Object.assign(task, { movedFrom: from.id, movedAt: now, movedBy, moveReason });
+function moveTask(from, to, task, by, reason = null, now = Date.now()) {
+  task.moved = { from: from.id, at: now, by, reason };
   from.data.tasks = from.data.tasks.filter(t => t !== task);
   to.data.tasks = (Array.isArray(to.data.tasks) ? to.data.tasks : []).concat([task]);
 }
@@ -219,6 +227,7 @@ module.exports = {
   isOpen,
   isDone,
   upgradeTask,
+  upgradeTaskMove,
   stampStatus,
   setStatus,
   isBlank,

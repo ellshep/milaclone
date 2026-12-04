@@ -20,7 +20,7 @@ const {
 let n = 0;
 const makeId = () => 'new' + n++;
 
-test('normTask fills every known field and passes unknown ones through', () => {
+test('normTask fills every known field, including moved (#124), and passes unknown ones through', () => {
   assert.deepEqual(normTask({ id: 'a', text: 'Milk', source: 'alexa' }), {
     id: 'a',
     text: 'Milk',
@@ -35,10 +35,7 @@ test('normTask fills every known field and passes unknown ones through', () => {
     noteStyle: {},
     createdAt: null,
     indent: 0,
-    movedFrom: null,
-    movedAt: null,
-    movedBy: null,
-    moveReason: null,
+    moved: null,
   });
   // wrong types fall back to the defaults
   const t = normTask({
@@ -59,6 +56,16 @@ test('normTask fills every known field and passes unknown ones through', () => {
   assert.deepEqual(t.noteStyle, {});
   assert.equal(t.indent, 0);
   assert.equal(normTask(null).text, '');
+});
+
+test('a save from before #124 cannot put the discarded move fields back on a task', () => {
+  const base = [{ id: 't_parcel', text: 'Post the parcel', status: 'open', movedFrom: 'i_inbox' }];
+  const moved = { from: 'i_inbox', at: Date.parse('2026-11-20T09:30:00Z'), by: 'api', reason: null };
+  const stored = [{ id: 't_parcel', text: 'Post the parcel', status: 'open', moved }];
+  const mine = [{ ...base[0], text: 'Post the parcel today', movedBy: null, movedAt: null, moveReason: null }];
+  assert.deepEqual(stampStatus(merge(base, stored, mine), stored, moved.at), [
+    { ...stored[0], text: 'Post the parcel today' },
+  ]);
 });
 
 test('isBlank is true for placeholder rows and junk', () => {

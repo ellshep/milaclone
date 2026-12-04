@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
-const { STATUSES, withIds } = require('./tasklist');
+const { STATUSES, upgradeTaskMove, withIds } = require('./tasklist');
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'board.db');
@@ -370,6 +370,20 @@ function migrateTaskStatus() {
   }));
 }
 migrateTaskStatus();
+
+// Group the last move on all to-do cards, including cards in Trash (#124).
+function migrateTaskMoves() {
+  const rows = db
+    .prepare(
+      `SELECT id, data FROM items WHERE type = 'todo' AND json_type(data, '$.tasks') = 'array'
+        AND EXISTS (SELECT 1 FROM json_each(items.data, '$.tasks') AS t WHERE t.type = 'object'
+          AND (json_type(t.value, '$.movedFrom') IS NOT NULL OR json_type(t.value, '$.movedAt') IS NOT NULL
+            OR json_type(t.value, '$.movedBy') IS NOT NULL OR json_type(t.value, '$.moveReason') IS NOT NULL))`
+    )
+    .all();
+  return migrateRows('moves', rows, data => ({ ...data, tasks: data.tasks.map(upgradeTaskMove) }));
+}
+migrateTaskMoves();
 
 // Older rows (imports, early canvas cards, copied cards) can hold tasks with no
 // id, or an id another task also has, in the same list or another card. The
