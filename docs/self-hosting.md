@@ -217,8 +217,9 @@ restoring.
    or failed and `systemctl list-jobs` shows no pending deploy. Do this before
    merging any revert or replacing the database. Stop Compose watch, close
    board clients, pause integrations that write to the board, and let in-flight
-   edits finish. With the voice profile enabled, drain pending captures and stop
-   `pipeline` and `ranker` before taking the final backup.
+   edits finish. If `pipeline` is running (including with only the `alexa`
+   profile), drain pending captures and stop it. Stop `ranker` if it is enabled.
+   Do both before taking the final backup.
 2. Use the [backup command](#run-it-with-docker) to save and verify the current
    board in a separate directory. Use your app's URL if running outside Docker.
    Keep both copies. If verification fails, stop here before replacing anything.
