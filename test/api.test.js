@@ -249,7 +249,7 @@ test('quick notes: lists every todo card with its canvas + tasks', async () => {
   assert.equal(first.canvasId, canvasId);
   assert.equal(first.color, 'blue');
   assert.deepEqual(first.tags, ['routine']);
-  assert.deepEqual(first.tasks, tasks); // extra task fields survive the round trip
+  assert.deepEqual(first.tasks, [{ ...tasks[0], moved: null }]); // extra task fields survive the round trip
 
   // todo cards on nested canvases are listed too, and report the canvas they live on
   const deep = body.lists.find(l => l.id === b.id);
@@ -287,7 +287,7 @@ test('quick notes: task edits round-trip through PATCH /api/item', async () => {
   const saved = (await get('/api/todos')).body.lists.find(l => l.id === list.id);
   const { statusAt } = saved.tasks[0];
   assert.ok(Math.abs(statusAt - Date.now()) < 5000, 'ticking it stamped statusAt');
-  assert.deepEqual(saved.tasks, [{ ...tasks[0], statusAt }]);
+  assert.deepEqual(saved.tasks, [{ ...tasks[0], statusAt, moved: null }]);
   assert.deepEqual(saved.tags, ['life']);
   assert.equal(saved.title, 'Errands'); // shallow data merge keeps the title
 });
@@ -656,8 +656,8 @@ test('tasks: old invalid statuses read as open and their lists can still be edit
   const canvas = (await get('/api/canvas/' + canvasId)).body;
   const baseTasks = canvas.items.find(it => it.id === id).data.tasks;
   assert.deepEqual(baseTasks, expected);
-  const quickNotes = (await get('/api/todos')).body.lists.find(list => list.id === id);
-  assert.deepEqual(quickNotes.tasks, expected);
+  const projected = expected.map(task => ({ ...task, moved: null }));
+  assert.deepEqual((await get('/api/todos')).body.lists.find(list => list.id === id).tasks, projected);
   assert.deepEqual(JSON.parse(db.prepare('SELECT data FROM items WHERE id = ?').get(id).data).tasks, tasks);
 
   const mine = [baseTasks[0], { ...baseTasks[1], text: 'Free-range eggs' }, baseTasks[2]];
