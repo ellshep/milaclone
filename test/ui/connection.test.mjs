@@ -140,29 +140,47 @@ it('keeps the banner when a health check and a read complete after a second offl
   await vi.waitFor(() => expect(status().textContent).toBe(''));
 });
 
-// #243: a successful health check clears the banner even when a concurrent read fails first.
-it('clears the banner when the probe succeeds after a parallel Focus read fails', async () => {
+it.each(['before', 'after'])('recovers when a parallel Focus read fails %s the health probe finishes', async order => {
   const probe = Promise.withResolvers();
+  const focus = Promise.withResolvers();
   let cachedBody;
   const body = new ReadableStream({ start: controller => (cachedBody = controller) });
-  vi.spyOn(globalThis, 'fetch')
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
     .mockReturnValueOnce(probe.promise)
-    .mockResolvedValueOnce(Response.json({ error: 'Service unavailable' }, { status: 503 }))
-    .mockResolvedValueOnce(new Response(body, { headers: { 'X-Mila-Cache': 'hit' } }));
+    .mockResolvedValueOnce(new Response(body, { headers: { 'X-Mila-Cache': 'hit' } }))
+    .mockReturnValueOnce(focus.promise);
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   window.dispatchEvent(new Event('offline'));
-  window.dispatchEvent(new Event('online'));
-  await expect(readJSON('/api/focus?limit=all', { requireOk: true })).resolves.toBeNull();
-  expect(status().textContent).toMatch(/^Offline/);
+  document.dispatchEvent(new Event('visibilitychange'));
   const cached = readJSON('/api/todos');
-  await Promise.resolve();
+  const reload = readJSON('/api/focus?limit=all', { requireOk: true });
+  const unavailable = () => Response.json({ error: 'Service unavailable' }, { status: 503 });
+  const finishReload = async () => {
+    focus.resolve(unavailable());
+    await expect(reload).resolves.toBeNull();
+  };
+
+  if (order === 'before') {
+    await finishReload();
+    expect(status().textContent).toMatch(/^Offline/);
+  }
 
   probe.resolve(Response.json({ ok: true }));
   await vi.waitFor(() => expect(status().textContent).toBe(''));
+  if (order === 'after') {
+    await finishReload();
+    expect(status().textContent).toBe('');
+  }
 
   const error = new TypeError('Interrupted cached body');
   cachedBody.error(error);
   await expect(cached).rejects.toBe(error);
   expect(status().textContent).toBe('');
+
+  fetch.mockResolvedValueOnce(unavailable());
+  await expect(readJSON('/api/focus?limit=all', { requireOk: true })).resolves.toBeNull();
+  expect(status().textContent).toMatch(/^Offline/);
 });
 
 // #243: an old read failure cannot override a newer disconnect or recovery.

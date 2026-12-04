@@ -9,8 +9,7 @@ const dialogStatuses = Array.from(document.querySelectorAll('dialog'), dialog =>
   return status;
 });
 banner.id = 'offline-banner';
-const mount = document.querySelector('[data-connection-banner]') ?? document.body;
-mount.prepend(banner);
+document.body.prepend(banner);
 
 let sequence = 0;
 // A browser disconnect or a confirmed recovery invalidates older responses.
@@ -75,7 +74,7 @@ async function checkConnection() {
     const response = await fetch('/api/health?check', { cache: 'no-store' });
     if (response.ok) {
       await response.json();
-      if (epoch >= confirmedEpoch) confirmRecovery(Math.max(epoch, failedEpoch));
+      if (epoch >= confirmedEpoch) confirmRecovery(sequence);
     }
   } catch {
     // Still unreachable. Try again only on the next browser event.

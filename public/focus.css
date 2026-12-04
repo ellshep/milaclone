@@ -124,7 +124,7 @@ ol {
 
 body:hover :is(.controls, #refresh),
 .focus-actions:focus-within :is(.controls, #refresh),
-#offline-banner:not(:empty) + .focus-actions #refresh {
+#offline-banner:not(:empty) ~ .focus-header #refresh {
   opacity: 1;
 }
 
