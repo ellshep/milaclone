@@ -13,13 +13,13 @@ async function holdResponseBodies(page, paths, count = 1) {
   const bodies = Array.from({ length: count }, () => ({
     reading: Promise.withResolvers(),
     release: Promise.withResolvers(),
-    parsed: Promise.withResolvers(),
+    settled: Promise.withResolvers(),
   }));
   await page.exposeFunction('holdFocusResponse', index => {
     bodies[index].reading.resolve();
     return bodies[index].release.promise;
   });
-  await page.exposeFunction('focusBodyParsed', index => bodies[index].parsed.resolve());
+  await page.exposeFunction('focusBodySettled', index => bodies[index].settled.resolve());
   await page.evaluate(
     ({ paths, count }) => {
       const fetch = window.fetch.bind(window);
@@ -31,9 +31,11 @@ async function holdResponseBodies(page, paths, count = 1) {
           response.json = async () => {
             const index = nextBody++;
             await window.holdFocusResponse(index);
-            const view = await json();
-            requestAnimationFrame(() => window.focusBodyParsed(index));
-            return view;
+            try {
+              return await json();
+            } finally {
+              requestAnimationFrame(() => window.focusBodySettled(index));
+            }
           };
         }
         return response;
@@ -41,10 +43,10 @@ async function holdResponseBodies(page, paths, count = 1) {
     },
     { paths: [paths].flat(), count }
   );
-  return bodies.map(({ reading, release, parsed }) => ({
+  return bodies.map(({ reading, release, settled }) => ({
     reading: reading.promise,
     release: release.resolve,
-    parsed: parsed.promise,
+    settled: settled.promise,
   }));
 }
 
@@ -109,17 +111,52 @@ test('an interrupted committed Focus order keeps the list when its fallback fail
   await expect(titles).toHaveText([books.text, rent.text]);
 });
 
+test('Focus does not report a failed order whose snapshot Refresh already accepted', async ({ page }) => {
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+
+  const refreshReads = await page.evaluateHandle(() => {
+    const fetch = window.fetch.bind(window);
+    const reads = [];
+    window.fetch = (url, init) => {
+      if (url === '/api/focus?limit=all') reads.push(url);
+      return fetch(url, init);
+    };
+    return reads;
+  });
+  const [body] = await holdResponseBodies(page, orderWrite);
+  await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
+  await reset.click();
+  await body.reading;
+
+  const committed = [rent, { ...books, tier: 'queue' }];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: committed } }));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const titles = page.locator('#list .row-title');
+  await expect(titles).toHaveText([rent.text, books.text]);
+  await expect(reset).toBeHidden();
+
+  body.release();
+  await body.settled;
+  expect(await refreshReads.evaluate(reads => reads.length)).toBe(1);
+  await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
+});
+
 test('Focus rereads once overlapping order writes have headers even while their bodies stall', async ({ page }) => {
-  const unplacedBooks = { ...books, tier: 'queue' };
-  const resetOrder = [milk, rent, unplacedBooks];
-  const reorder = [{ ...milk, tier: 'placed' }, books, rent];
-  const committed = [{ ...rent, tier: 'placed' }, milk, unplacedBooks];
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, milk, rent] } }));
+  const queue = [milk, rent, { ...books, tier: 'queue' }];
+  let serverTasks = [books, milk, rent];
+  function commit(ids) {
+    const placed = ids.map(id => ({ ...queue.find(task => task.id === id), tier: 'placed' }));
+    serverTasks = [...placed, ...queue.filter(task => !ids.includes(task.id))];
+    return serverTasks;
+  }
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: serverTasks } }));
   await page.route('**' + orderWrite, route => {
     const { ids } = route.request().postDataJSON();
-    if (!ids.length) return route.fulfill({ json: { tasks: resetOrder } });
-    expect(ids).toEqual([milk.id, books.id]);
-    return route.fulfill({ json: { tasks: reorder } });
+    if (ids.length) expect(ids).toEqual([milk.id, books.id]);
+    return route.fulfill({ json: { tasks: commit(ids) } });
   });
   await page.goto('/focus#list');
   const reset = page.getByRole('button', { name: 'Reset order' });
@@ -132,7 +169,9 @@ test('Focus rereads once overlapping order writes have headers even while their 
   await resetBody.reading;
   await page.locator('#list .row', { hasText: milk.text }).press('Alt+ArrowUp');
   await reorderBody.reading;
-  await (await reread.promise).fulfill({ json: { tasks: committed } });
+  // Another client places Rent before the reconciliation read takes its snapshot.
+  commit([rent.id]);
+  await (await reread.promise).fulfill({ json: { tasks: serverTasks } });
   const expectCommittedOrder = async () => {
     await expect(page.locator('#list .row-title')).toHaveText([rent.text, milk.text, books.text]);
     await expect(page.locator('#list .row.placed .row-title')).toHaveText([rent.text]);
@@ -141,7 +180,7 @@ test('Focus rereads once overlapping order writes have headers even while their 
   await expectCommittedOrder();
   for (const body of [reorderBody, resetBody]) {
     body.release();
-    await body.parsed;
+    await body.settled;
     await expectCommittedOrder();
   }
 });
@@ -286,10 +325,10 @@ for (const when of ['pending', 'accepted', 'refreshed']) {
     await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
     if (viaRefresh) {
       reorderBody.release();
-      await reorderBody.parsed;
+      await reorderBody.settled;
     }
     if (when !== 'pending') fallback.release();
-    await fallback.parsed;
+    await fallback.settled;
     await expect(rejection).toBeHidden();
   });
 }

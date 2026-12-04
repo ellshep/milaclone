@@ -355,6 +355,7 @@ async function saveOrder(ids) {
     return true;
   } catch {
     if (!orderWrites.delete(write)) return false;
+    if (write.committed && batch <= acceptedOrderBatch) return true;
     // A read started before this rejection cannot replace its recovery read.
     if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
     else await load({ preserveList: write.committed });
