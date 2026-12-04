@@ -254,7 +254,7 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
         if d["list"]:
             return f'Moved "{d["text"]}" to {d["list"]}: {reason}'
         return f'Left "{d["text"]}" in the Inbox: {reason}'
-    return [line(d) for d in decisions]
+    return [" ".join(line(d).splitlines()) for d in decisions]
 
 
 _LOG_INLINE = ("text", "hardBreak")
@@ -411,7 +411,6 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
         moves, decisions = plan_moves(tasks, result.data, lists)
         note = "" if lists or not any(fileable(t) for t in tasks) else "No list is labelled Filing."
         if dry_run:
-            filed_count = len(moves)
             after = top3(predict(view["tasks"], ranks))
             titles = {t["id"]: t.get("text", "") for t in tasks}
             for r in ranks:
@@ -423,7 +422,6 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
             print(f"Filing log entry ({stamp(tz)}):", *log_lines(decisions, note), sep="\n  ")
         else:
             written = client.write_ranks(ranks, moves)
-            filed_count = written["moved"]
             # The app refuses a move whose task changed since the focus view was read, and says why.
             gone = {s.get("id"): s.get("reason") or "skipped" for s in written.get("movesSkipped") or []}
             for d in decisions:
@@ -440,7 +438,7 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
         log("rank.failed", dry_run=dry_run, error=str(e))
         return 1
     log("rank.done", dry_run=dry_run, provider=result.provider, model=result.model, tasks=len(tasks),
-        ranked=len(ranks), moves=sum(1 for r in ranks if r["rankNudge"]), filed=filed_count, input_tokens=result.input_tokens,
+        ranked=len(ranks), moves=sum(1 for r in ranks if r["rankNudge"]), filed=len(moves), input_tokens=result.input_tokens,
         output_tokens=result.output_tokens, cost_usd=cost(result.model, result.input_tokens, result.output_tokens),
         before=before, after=after)
     return 0

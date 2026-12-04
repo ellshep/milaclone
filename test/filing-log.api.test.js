@@ -168,6 +168,8 @@ test('stale Logs board choices conflict at the server', async () => {
 
   const document = { type: 'document', canvasId: newer.data.childCanvasId, data: {} };
   await patch(childPath(older), { title: 'Logs', agentAccess: true });
+  saveItem({ ...older, data: { childCanvasId: [older.data.childCanvasId] } });
+  assert.equal((await state()).body.filingLogTarget, older.data.childCanvasId);
   assert.equal((await post('/api/item', { ...document, filingLog: true }, token)).status, 409);
   assert.equal((await get(`/api/canvas/${home}`)).body.items.length, 2);
   await call('DELETE', itemPath(older));
@@ -250,12 +252,18 @@ test('the same filing log resumes after restore and can be replaced only after p
     await patch(itemPath(log), { data: original });
   }
   await patch(itemPath(log), { data: { title: 'Renamed after the snapshot' } });
+  const nested = await post(`${itemPath(board)}/move`, { canvasId: nextMove.canvasId });
+  assert.equal(nested.status, 200);
+  assert.equal(nested.body.canvasId, nextMove.canvasId);
+  assert.equal((await state()).body.filingLogTarget, canvasId);
   const appended = await patch(itemPath(log), append, token);
   assert.equal(appended.status, 200);
   assert.equal(appended.body.data.text, 'Updated history');
   assert.equal(appended.body.data.title, 'Renamed after the snapshot');
   assert.equal((await post(movePath, nextMove, token)).status, 409);
   assert.deepEqual((await state()).body.filingLog, { id: log.id, canvasId });
+  assert.equal((await get(childPath(board))).body.canvas.agentAccess, false);
+  assert.equal((await post(`${itemPath(board)}/move`, { canvasId: home })).status, 200);
 
   assert.equal((await call('DELETE', itemPath(log))).status, 200);
   const trashedCanonical = (await state()).body;

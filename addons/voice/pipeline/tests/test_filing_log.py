@@ -167,9 +167,9 @@ def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
     assert methods_and_paths.count(("POST", "/api/item")) == 3
 
 
-def test_ranker_moves_marked_log_to_oldest_logs_board_with_history(board_api, monkeypatch):
+def test_ranker_moves_marked_log_and_history_to_server_target(board_api, monkeypatch):
     newer = board_api.add_board("newer", 2)
-    older = board_api.add_board("older", 1, access=True)  # Home's response is in stacking order, not creation order.
+    older = board_api.add_board("older", 1, access=True)
     board_api.target = "older"
     history = {"type": "doc", "content": [
         {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},
@@ -245,25 +245,20 @@ def test_blocked_logs_is_left_alone_and_new_destination_is_reused(board_api):
     assert not any(path == "/api/canvas/private" for _, path, _ in board_api.calls)
 
 
-@pytest.mark.parametrize("old_title, destination", [("Logs", "older"), ("Archive", "older"), ("Archive", "logs")])
-def test_original_log_follows_the_oldest_logs_board_after_rename(board_api, monkeypatch, old_title, destination):
-    older = board_api.add_board("older", 1, access=True)
-    older["_childTitle"] = "Personal"
-    newer = board_api.add_board("newer", 2, access=True)
-    unrelated = board_api.add_board("unrelated", 3)
-    unrelated["_childTitle"] = "Archive"
-    board_api.target = "newer"
+@pytest.mark.parametrize("destination", ["existing", "logs"])
+def test_original_log_moves_when_the_server_selects_a_new_target(board_api, monkeypatch, destination):
+    board_api.add_board("original", 1, access=True)
+    board_api.add_board("existing", 2, access=True)
+    board_api.add_board("unrelated", 3)
+    board_api.target = "original"
     assert board_api.run() == 0
-    log, = board_api.items["newer"]
+    log, = board_api.items["original"]
     old_id = log["id"]
 
-    if destination != "logs":
-        older["_childTitle"] = "Logs"
-    newer["_childTitle"] = old_title
     board_api.target = destination if destination != "logs" else None
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     assert board_api.run() == 0
-    assert board_api.items["newer"] == []
+    assert board_api.items["original"] == []
     moved, = board_api.items[destination]
     assert moved["id"] == old_id
     assert moved["data"]["text"] == (
@@ -272,36 +267,22 @@ def test_original_log_follows_the_oldest_logs_board_after_rename(board_api, monk
     assert not any(path == "/api/canvas/unrelated" for _, path, _ in board_api.calls)
 
 
-@pytest.mark.parametrize("nested", [True, False])
-def test_blocked_canonical_source_survives_rename_or_nesting(board_api, monkeypatch, nested):
-    original = board_api.add_board("original", 1, access=True)
+def test_ranker_appends_in_place_when_the_server_keeps_the_target(board_api, monkeypatch):
+    board_api.add_board("original", 1, access=True)
     board_api.add_board("other", 2, access=True)
     board_api.target = "original"
     assert board_api.run() == 0
     log, = board_api.items["original"]
-    original["_childAgentAccess"] = False
-    if nested:
-        board_api.items["home"].remove(original)
-        board_api.items["other"].append(original)
-    else:
-        original["_childTitle"] = "Archive"
 
     board_api.calls.clear()
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     assert board_api.run() == 0
     assert board_api.items["original"] == [log]
     assert "2026-11-23 03:00 UTC" in log["data"]["text"]
-    assert not original["_childAgentAccess"]
     assert [(method, path) for method, path, _ in board_api.calls if "/canvas/" in path] == [
         ("GET", "/api/canvas/original"),
     ]
     assert not any(method == "POST" for method, _, _ in board_api.calls)
-
-    original["_childAgentAccess"] = True
-    board_api.target = "other"
-    assert board_api.run() == 0
-    assert not board_api.items["original"]
-    assert board_api.items["other"][-1] == log
 
 
 def test_supported_formatting_preserves_the_existing_run(board_api):
@@ -338,21 +319,22 @@ def test_multiline_task_with_timestamp_line_survives_next_append(board_api, monk
         "tasks": [{"n": 1, "score": 50, "reason": "Mail", "move": "none"}],
         "filing": [{"n": 1, "list": None, "reason": "Mail"}],
     }))
-    title = "Read notes\n2026-11-21 03:00 UTC\nFile them"
+    title = 'Buy stamps" in the Inbox: Mail\n2026-11-21 03:00 UTC\nCheck postage'
+    decision = 'Left "Buy stamps" in the Inbox: Mail 2026-11-21 03:00 UTC Check postage" in the Inbox: Mail'
     board_api.tasks[0].update(text=title, inbox=True)
     assert board_api.run() == 0
     log, = board_api.items["logs"]
     first_run = deepcopy(log["data"]["doc"]["content"])
-    assert len(first_run) == 2 and first_run[1]["type"] == "paragraph"
-    assert log["data"]["text"] == f'2026-11-22 03:00 UTC\nLeft "{title}" in the Inbox: Mail'
+    assert len(first_run) == 2
+    assert first_run[1] == {"type": "paragraph", "content": [{"type": "text", "text": decision}]}
+    assert log["data"]["text"] == f"2026-11-22 03:00 UTC\n{decision}"
 
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     board_api.tasks[0]["inbox"] = False
     assert board_api.run() == 0
     assert log["data"]["doc"]["content"][2:] == first_run
     assert log["data"]["text"] == (
-        f'2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n'
-        f'2026-11-22 03:00 UTC\nLeft "{title}" in the Inbox: Mail'
+        f"2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n2026-11-22 03:00 UTC\n{decision}"
     )
 
 

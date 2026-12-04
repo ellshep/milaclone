@@ -149,11 +149,11 @@ board, the ranker keeps updating the same card there through renaming or nesting
 until the owner allows agents again. Logging pauses while the original card is
 in Trash. Restoring it resumes the same log, and emptying Trash permits a new one.
 The dry run prints the planned moves as `→ List: task - reason` and the log entry
-it would write. Run headings contain the generated timestamp, and paragraphs
-hold decisions, including multiline task titles. The ranker skips rewriting
-logs with ambiguous run boundaries or unsupported blocks. An edit to the
-document or its search text during an append also skips that night's log
-write. Ranking continues in these cases.
+it would write. Run headings contain the generated timestamp, and each new
+decision occupies one paragraph with line breaks in its fields folded into
+spaces. The ranker skips rewriting logs with ambiguous run boundaries or
+unsupported blocks. An edit to the document or its search text during an
+append also skips that night's log write. Ranking continues in these cases.
 
 To undo a move: "Back to Inbox" comes with the focus page's row menu (F4.3 in
 `docs/focus-redesign.md`). Until then, move it back with the task API, using the

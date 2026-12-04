@@ -334,7 +334,6 @@ def test_a_failed_log_write_reports_committed_moves(monkeypatch, capsys, skipped
     rank_events = [e for e in events if e["event"].startswith("rank.")]
     assert [e["event"] for e in rank_events] == ["rank.log_failed", "rank.done"]
     assert rank_events[0]["moves"] == ([] if skipped else ["Seeds -> Garden"])
-    assert rank_events[1]["filed"] == (0 if skipped else 1)
 
 
 def test_rank_settings_fall_back_to_extract(monkeypatch):

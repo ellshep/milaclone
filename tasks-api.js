@@ -12,7 +12,18 @@
 
 const crypto = require('crypto');
 const express = require('express');
-const { db, stmt, id, rootCanvasId, rowToItem, saveItem, breadcrumb, inboxCard, INBOX_KEY } = require('./db');
+const {
+  db,
+  stmt,
+  id,
+  rootCanvasId,
+  rowToItem,
+  saveItem,
+  breadcrumb,
+  canvasLinkId,
+  inboxCard,
+  INBOX_KEY,
+} = require('./db');
 const { STATUSES, normTask, isBlank, isOpen, newTask, moveTask, setStatus, applyRanks } = require('./tasklist');
 const { focusView, digestView, parseLimit, inTemplates, hasLabel, LIMIT_MAX } = require('./focus');
 const {
@@ -58,10 +69,8 @@ const legacyFilingLog = db.prepare(`
   SELECT id, canvasId, trashedBy FROM items WHERE canvasId = ? AND type = 'document'
     AND json_type(data, '$.filingLog') = 'true' ORDER BY createdAt, id LIMIT 1
 `);
-const oldestLogs = db.prepare(`
-  SELECT c.id, c.agentAccess FROM items i JOIN canvases c ON c.id = json_extract(i.data, '$.childCanvasId')
-  WHERE i.canvasId = ? AND c.parentCanvasId = i.canvasId AND i.type = 'board' AND c.title = 'Logs'
-    AND i.trashedBy IS NULL AND c.trashedBy IS NULL ORDER BY i.createdAt, i.id LIMIT 1
+const boardCardsByAge = db.prepare(`
+  SELECT * FROM items WHERE canvasId = ? AND type = 'board' AND trashedBy IS NULL ORDER BY createdAt, id
 `);
 
 function filingLogTarget(root = rootCanvasId()) {
@@ -75,8 +84,13 @@ function filingLogTarget(root = rootCanvasId()) {
   ) {
     return { id: board.id };
   }
-  const oldest = oldestLogs.get(root);
-  return oldest?.agentAccess ? { id: oldest.id } : { id: null, dedicated: !!oldest };
+  for (const row of boardCardsByAge.all(root)) {
+    const child = stmt.getCanvas.get(canvasLinkId(rowToItem(row).data, 'childCanvasId'));
+    if (child?.title === 'Logs' && child.parentCanvasId === root) {
+      return child.agentAccess ? { id: child.id } : { id: null, dedicated: true };
+    }
+  }
+  return { id: null, dedicated: false };
 }
 
 function filingLogSource(root, trackedId) {
