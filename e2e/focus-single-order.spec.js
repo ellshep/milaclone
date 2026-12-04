@@ -7,6 +7,7 @@ const {
   orderWrite,
   books,
   rent,
+  milk,
   unavailable,
   holdResponseBodies,
   watchFocusRead,
@@ -138,5 +139,69 @@ for (const via of ['the fallback', 'Refresh']) {
     await expect(titles).toHaveText([rent.text, books.text]);
     await expect(reset).toBeHidden();
     await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
+  });
+}
+
+for (const when of ['after Done invalidates its read', 'after a Done hold ends']) {
+  test(`Focus recovers an interrupted Reset ${when}`, async ({ page }) => {
+    const duringHold = when === 'after a Done hold ends';
+    const queuedBooks = { ...books, tier: 'queue' };
+    const resetTasks = [milk, rent, queuedBooks];
+    let serverTasks = [books, milk, rent];
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: serverTasks } }));
+    await page.route('**' + orderWrite, route => {
+      expect(route.request().postDataJSON()).toEqual({ ids: [] });
+      serverTasks = resetTasks;
+      return route.fulfill({ contentType: 'application/json', body: '{"tasks":' });
+    });
+    await page.route(`**/api/focus/${rent.id}/done`, route => {
+      serverTasks = [milk, queuedBooks];
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
+    const [body] = await holdResponseBodies(page, orderWrite);
+    const [stale] = await watchFocusRead(page);
+    const recovering = Promise.withResolvers();
+    let reads = 0;
+    await page.route(focusRead, route => {
+      reads++;
+      if (!duringHold && reads === 1) return recovering.resolve(route);
+      return route.fulfill({ json: { tasks: serverTasks } });
+    });
+
+    await reset.click();
+    await body.reading;
+    if (!duringHold) {
+      body.release();
+      await recovering.promise;
+    }
+    await page.getByRole('link', { name: 'Three' }).click();
+    const done = page.getByRole('button', { name: `Hold to finish: ${rent.text}` });
+    await expect(done).toBeVisible();
+    if (duringHold) {
+      await done.focus();
+      await page.keyboard.down('Space');
+      body.release();
+      await body.settled;
+      expect(await done.evaluate(button => button.closest('.task').classList.contains('holding'))).toBe(true);
+      expect(reads).toBe(0);
+      await page.keyboard.up('Space');
+    } else {
+      await done.evaluate(button => button.click());
+      await expect(done).toHaveCount(0);
+      await (await recovering.promise).fulfill({ json: { tasks: resetTasks }, headers: stale.headers });
+      await stale.handled;
+    }
+
+    const titles = duringHold ? [milk.text, rent.text, books.text] : [milk.text, books.text];
+    await expect(page.locator('#three .title')).toHaveText(titles);
+    await page.getByRole('link', { name: 'List' }).click();
+    await expect(page.locator('#list .row-title')).toHaveText(titles);
+    await expect(reset).toBeHidden();
+    await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
+    expect(reads).toBe(duringHold ? 1 : 2);
   });
 }

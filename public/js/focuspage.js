@@ -46,9 +46,10 @@ let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is
 let writingDone = 0;
 const orderWrites = new Set();
 let orderBatch = 0;
-let committedOrder = { request: 0, batch: 0 };
+let committedOrder = { committedAt: 0, batch: 0 };
 let acceptedOrderBatch = 0;
 let rejectedOrder = { batch: -1, request: 0, committedAt: 0 };
+let recoveringOrder = null;
 let reconcileOrder = false;
 let reconciliationRequest = 0;
 let deferredList = null;
@@ -69,6 +70,12 @@ function showMessage(text) {
   emptyEl.hidden = !text;
 }
 
+function showOrderRejection({ batch, committedAt }) {
+  if (batch < Math.max(acceptedOrderBatch, rejectedOrder.batch)) return;
+  rejectedOrder = { batch, request: listRequest, committedAt };
+  showMessage(ORDER_REJECTED);
+}
+
 function showList(view, request, { batch, reconciling = false }) {
   if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
@@ -83,6 +90,7 @@ function showList(view, request, { batch, reconciling = false }) {
   }
   tasks = view.tasks;
   appliedListRequest = request;
+  if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
   loadFailed = false;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // An applied snapshot can confirm a write whose body could not be read.
@@ -98,14 +106,20 @@ async function load({ reconciling = false } = {}) {
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
   const batch = reconciling ? orderBatch : committedOrder.batch;
-  const preserveList = reconcileOrder || reconciliationRequest !== 0 || committedOrder.request > appliedListRequest;
+  const preserveList = reconcileOrder || reconciliationRequest !== 0 || committedOrder.committedAt > appliedListRequest;
   if (reconciling) reconciliationRequest = request;
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
     if (request < lastListSuccess) return;
-    if (reconciling && request === reconciliationRequest) reconciliationRequest = 0;
-    if (reconciling) return;
+    if (reconciling) {
+      if (request === reconciliationRequest) {
+        reconciliationRequest = 0;
+        if (recoveringOrder) showOrderRejection(recoveringOrder);
+        recoveringOrder = null;
+      }
+      return;
+    }
     if (loadFailed === false && (preserveList || writingDone)) return;
     tasks = [];
     loadFailed = true;
@@ -122,7 +136,8 @@ function markOverlappingOrders() {
 
 function refreshAfterOverlappingWrites() {
   if (busyForReconciliation()) return;
-  if (reconcileOrder || (reconciliationRequest && reconciliationRequest < lastListSuccess)) {
+  const needsRecovery = reconciliationRequest ? reconciliationRequest < lastListSuccess : recoveringOrder;
+  if (reconcileOrder || needsRecovery) {
     reconcileOrder = false;
     deferredList = null;
     void load({ reconciling: true });
@@ -336,7 +351,7 @@ function renderList() {
 async function saveOrder(ids) {
   const batch = !orderWrites.size && !reconcileOrder ? ++orderBatch : orderBatch;
   if (orderWrites.size || writingDone) markOverlappingOrders();
-  const write = { committedAt: 0 };
+  const write = { batch, committedAt: 0 };
   orderWrites.add(write);
   const epoch = connectionEpoch();
   try {
@@ -349,7 +364,7 @@ async function saveOrder(ids) {
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
     write.committedAt = listCutoff;
-    committedOrder = { request: listCutoff, batch };
+    committedOrder = write;
     lastListSuccess = listCutoff;
     const body = r.json().then(view => {
       setOnline(epoch, cutoff);
@@ -364,19 +379,20 @@ async function saveOrder(ids) {
     showList(view, listCutoff, { batch });
     return true;
   } catch {
-    if (!orderWrites.delete(write)) return false;
-    if (orderCovered(write)) return true;
+    if (!orderWrites.has(write)) return false;
+    if (write.committedAt) return orderCovered(write);
+    orderWrites.delete(write);
     // A read started before this rejection cannot replace its recovery read.
     if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
     else await load();
-    if (!orderCovered(write) && batch >= Math.max(acceptedOrderBatch, rejectedOrder.batch)) {
-      rejectedOrder = { batch, request: listRequest, committedAt: write.committedAt };
-      showMessage(ORDER_REJECTED);
-    }
+    showOrderRejection(write);
     refreshAfterOverlappingWrites();
     return true;
   } finally {
-    if (orderWrites.delete(write)) refreshAfterOverlappingWrites();
+    if (orderWrites.delete(write)) {
+      if (write.committedAt && !orderCovered(write) && !reconcileOrder) recoveringOrder = write;
+      refreshAfterOverlappingWrites();
+    }
   }
 }
 
