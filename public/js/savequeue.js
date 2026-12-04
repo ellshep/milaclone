@@ -26,10 +26,11 @@
 // app passes `api.patch`, tests pass an in-memory stand-in.
 
 const clone = v => JSON.parse(JSON.stringify(v));
-const statusMetadata = ['statusAt', 'statusReason'];
+// These fields belong to the server and do not change the displayed task.
+const taskMetadata = ['statusAt', 'statusReason', 'moved'];
 const taskFields = task =>
   Object.keys(task)
-    .filter(key => !statusMetadata.includes(key))
+    .filter(key => !taskMetadata.includes(key))
     .sort()
     .map(key => [key, task[key]]);
 
@@ -41,7 +42,7 @@ export function adoptTaskMetadata(tasks, saved) {
     return false;
   }
   for (const [i, task] of tasks.entries()) {
-    for (const key of statusMetadata) {
+    for (const key of taskMetadata) {
       if (key in saved[i]) task[key] = saved[i][key];
       else delete task[key];
     }
