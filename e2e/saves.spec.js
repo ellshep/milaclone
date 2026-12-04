@@ -321,13 +321,32 @@ test.describe('Quick notes, with a fake clock', () => {
     await openList(page, title);
     const net = await dropAllSaves(page, id);
 
+    // Observe each network failure after the save queue has had a turn to requeue it.
+    const settled = await page.evaluateHandle(path => {
+      const fetch = window.fetch.bind(window);
+      const saves = { started: 0, failed: 0 };
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => saves.failed++;
+      window.fetch = async (url, init) => {
+        const tracked = url === path && init?.method === 'PATCH';
+        if (tracked) saves.started++;
+        try {
+          return await fetch(url, init);
+        } catch (error) {
+          if (tracked) channel.port2.postMessage(null);
+          throw error;
+        }
+      };
+      return saves;
+    }, '/api/item/' + id);
     await taskRow(page, 'Pay rent').locator('.qn-box').click();
-    // twenty minutes of fake time, in steps so each failure can schedule the next try
-    for (let i = 0; i < 20; i++) {
-      await page.clock.runFor(61000);
-      await page.waitForTimeout(50);
+    // Jump past each backoff without rendering a minute's worth of animation frames.
+    for (let attempt = 1; attempt <= 7; attempt++) {
+      await page.clock.fastForward(61000);
+      await expect.poll(() => settled.evaluate(saves => saves.failed)).toBe(attempt);
     }
-    expect(net.attempts).toBe(7); // the first save plus six retries
+    await page.clock.fastForward(61000);
+    expect(await settled.evaluate(saves => saves.started)).toBe(7); // the first save plus six retries
     await expect(page.locator('#offline-banner')).toBeVisible();
 
     net.down = false;
