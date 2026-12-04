@@ -13,7 +13,9 @@ const mount = document.querySelector('[data-connection-banner]') ?? document.bod
 mount.prepend(banner);
 
 let sequence = 0;
-let statusEpoch = 0;
+// A browser disconnect or a confirmed recovery invalidates older responses.
+// Failed requests in the same outage must not veto a successful health probe.
+let confirmedEpoch = 0;
 
 export function connectionEpoch() {
   return ++sequence;
@@ -23,20 +25,23 @@ export function isOffline() {
   return banner.textContent !== '';
 }
 
-function showStatus(epoch, text) {
-  if (epoch < statusEpoch) return;
-  statusEpoch = epoch;
+function showStatus(text) {
   if (banner.textContent === text) return;
   banner.textContent = text;
   for (const status of dialogStatuses) status.textContent = text;
 }
 
-export function setOffline(epoch = connectionEpoch()) {
-  showStatus(epoch, 'Offline — changes will save when you reconnect. Keep this tab open.');
+export function setOffline(epoch) {
+  if (epoch === undefined)
+    confirmedEpoch = connectionEpoch(); // browser offline event
+  else if (epoch < confirmedEpoch) return;
+  showStatus('Offline — changes will save when you reconnect. Keep this tab open.');
 }
 
 export function setOnline(epoch = connectionEpoch()) {
-  showStatus(epoch, '');
+  if (epoch < confirmedEpoch) return;
+  confirmedEpoch = epoch;
+  showStatus('');
 }
 
 export async function readJSON(url, { requireOk = false } = {}) {

@@ -78,6 +78,7 @@ test('a rejected note edit still shows a rejection toast, not the banner', async
 
 test('announces a failed Search read inside the active dialog', async ({ page, context }) => {
   await page.goto('/');
+  await expect(page.locator('#crumbs .crumb.current')).toHaveText('Home');
   await page.route('**/api/search?*', route => route.abort('internetdisconnected'));
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Search' });

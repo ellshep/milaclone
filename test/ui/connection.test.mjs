@@ -114,6 +114,22 @@ it('keeps the banner when a health check and a read complete after a second offl
   await vi.waitFor(() => expect(status().textContent).toBe(''));
 });
 
+// #243: a successful health check clears the banner even when a concurrent read fails first.
+it('clears the banner when the probe succeeds after a parallel Focus read fails', async () => {
+  const probe = Promise.withResolvers();
+  vi.spyOn(globalThis, 'fetch')
+    .mockReturnValueOnce(probe.promise)
+    .mockResolvedValueOnce(Response.json({ error: 'Service unavailable' }, { status: 503 }));
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('online'));
+  await expect(readJSON('/api/focus?limit=all', { requireOk: true })).resolves.toBeNull();
+  expect(status().textContent).toMatch(/^Offline/);
+
+  probe.resolve(Response.json({ ok: true }));
+  await vi.waitFor(() => expect(status().textContent).toBe(''));
+});
+
+// #243: an old read failure cannot override a newer disconnect or recovery.
 it.each(['before', 'after'])('ignores a pre-outage read that fails %s the recovery probe returns', async order => {
   let failRead, finishProbe;
   const read = new Promise((_, reject) => (failRead = reject));
