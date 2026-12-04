@@ -17,6 +17,7 @@
 
 import { connectionEpoch, readJSON, setOnline } from './connection.js';
 import { attachFocusDrag } from './focusdrag.js';
+import { renderFocusRings } from './focusrings.js';
 import { dueLabel, isFixed, placementAfterDrop } from './focusorder.js';
 
 const HOLD_MS = 900; // the ring's charge; focus.css reads it as --hold
@@ -41,6 +42,7 @@ const queueEl = $('#queue');
 let tasks = [];
 let tasksTruncated = false;
 let loadFailed = null;
+let orderRefreshFailed = false;
 let listRequest = 0;
 let lastListSuccess = 0;
 let appliedListRequest = 0;
@@ -73,9 +75,11 @@ function el(tag, cls, text) {
 function renderMessage() {
   let text = tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.';
   if (loadFailed) text = "Can't reach the board. Use refresh to try again.";
-  if (rejectedOrder.batch >= 0) text = ORDER_REJECTED;
+  if (orderRefreshFailed) text = "Couldn't refresh the saved order. Use Refresh to try again.";
+  if (rejectedOrder.batch >= 0) text = orderRefreshFailed ? `${ORDER_REJECTED} ${text}` : ORDER_REJECTED;
   emptyEl.textContent = text;
   emptyEl.hidden = !text;
+  document.body.toggleAttribute('data-focus-load-failed', loadFailed || orderRefreshFailed);
 }
 
 function showOrderRejection({ batch, committedAt }) {
@@ -102,6 +106,7 @@ function showList(view, request, { batch, reconciling = false }) {
   appliedListRequest = request;
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
   if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
+  if (orderCovered(committedOrder)) orderRefreshFailed = false;
   loadFailed = false;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // An applied snapshot can confirm a write whose body could not be read.
@@ -122,13 +127,15 @@ async function load({ reconciling = false } = {}) {
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
-    if (request < lastListSuccess) return;
+    if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
+    if (committedOrder.unordered && !orderCovered(committedOrder)) {
+      orderRefreshFailed = true;
+      renderMessage();
+    }
     if (reconciling) {
-      if (request === reconciliationRequest) {
-        reconciliationRequest = 0;
-        if (recoveringOrder) showOrderRejection(recoveringOrder);
-        recoveringOrder = null;
-      }
+      reconciliationRequest = 0;
+      if (recoveringOrder) showOrderRejection(recoveringOrder);
+      recoveringOrder = null;
       return;
     }
     if (loadFailed === false && (preserveList || writingDone)) return;
@@ -162,8 +169,8 @@ function render() {
   const focused = document.activeElement.closest(m === 'three' ? '#three .task' : '#list .row');
   // Replacing or hiding the captured grip ends the drag without dropping it.
   const interruptedDrag = cancelDrag();
-  const interruptedHold = holds.size > 0;
-  for (const li of threeEl.children) clearHold(li);
+  const held = holds.size;
+  if (m !== 'three') for (const li of threeEl.children) clearHold(li);
   document.body.dataset.mode = m;
   for (const b of document.querySelectorAll('[data-mode-link]')) {
     b.setAttribute('aria-current', String(b.dataset.modeLink === m));
@@ -174,17 +181,22 @@ function render() {
   const queued = tasks.length - 3;
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
-  document.body.toggleAttribute('data-focus-load-failed', loadFailed);
   renderMessage();
   renderDoneFailures();
-  if (m === 'three') renderThree();
-  else renderList();
+  if (m === 'three') {
+    renderFocusRings(threeEl, tasks.slice(0, 3), {
+      buildTask,
+      meta,
+      isHeld: li => holds.has(li.dataset.id),
+      clearHold,
+    });
+  } else renderList();
   if (focused) {
     const rows = m === 'three' ? threeEl : listEl;
     const row = rows.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`);
     (m === 'three' ? row?.querySelector('.tab') : row)?.focus({ preventScroll: true });
   }
-  if (interruptedDrag || interruptedHold) refreshAfterOverlappingWrites();
+  if (interruptedDrag || holds.size < held) refreshAfterOverlappingWrites();
 }
 
 // ---- Three ---------------------------------------------------------------------
@@ -193,7 +205,7 @@ function renderDoneFailures() {
   const shown = mode() === 'three' ? tasks.slice(0, 3) : [];
   doneErrorsEl.textContent = [...doneFailures]
     .filter(([id]) => !shown.some(task => task.id === id))
-    .map(([, title]) => `${title} — ${DONE_REJECTED}`)
+    .map(([id, title]) => `${tasks.find(task => task.id === id)?.text ?? title} — ${DONE_REJECTED}`)
     .join(' ');
   doneErrorsEl.hidden = !doneErrorsEl.textContent;
 }
@@ -246,25 +258,6 @@ function buildTask(task) {
   act.append(tab, hint);
   li.append(body, act);
   return li;
-}
-
-// Keyed by task id, so tasks that stay keep their place and state while a new
-// one slides in.
-function renderThree() {
-  const keep = new Map([...threeEl.children].map(li => [li.dataset.id, li]));
-  const next = tasks.slice(0, 3).map(task => {
-    let li = keep.get(task.id);
-    if (li) {
-      li.querySelector('.title').textContent = task.text;
-      li.querySelector('.meta').replaceWith(meta(task));
-    } else {
-      li = buildTask(task);
-      if (threeEl.children.length) li.classList.add('enter');
-    }
-    li.querySelector('.tab').setAttribute('aria-label', `Hold to finish: ${task.text}`);
-    return li;
-  });
-  threeEl.replaceChildren(...next);
 }
 
 function startHold(li) {

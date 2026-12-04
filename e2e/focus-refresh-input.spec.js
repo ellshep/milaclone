@@ -1,0 +1,61 @@
+'use strict';
+
+// Issue #243: recovering the Focus list must keep active input and tell the
+// user when the displayed order could not be refreshed.
+const { test, expect } = require('@playwright/test');
+const { focusRead, orderWrite, books, rent, milk, unavailable } = require('./focus-response-fixtures');
+
+test('Focus keeps a retained Done ring held as a completed task fades out', async ({ page }) => {
+  await page.clock.install();
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent, milk] } }));
+  await page.route('**/api/focus/*/done', route => route.fulfill({ json: { ok: true } }));
+  await page.goto('/focus');
+  const ring = task => page.getByRole('button', { name: `Hold to finish: ${task.text}` });
+  const doneBooks = page.waitForResponse(response => response.url().endsWith(`/${books.id}/done`));
+  await ring(books).evaluate(button => button.click());
+  await doneBooks;
+  await page.clock.runFor(500);
+  await ring(rent).focus();
+  await page.keyboard.down('Space');
+  await expect(page.locator('#three .holding')).toHaveText(new RegExp(rent.text));
+  await page.clock.runFor(700);
+  await expect(ring(books)).toHaveCount(0);
+  await expect(page.locator('#three .holding')).toHaveText(new RegExp(rent.text));
+  const doneRent = page.waitForResponse(response => response.url().endsWith(`/${rent.id}/done`));
+  await page.clock.runFor(500);
+  await expect(page.locator('#three .charged')).toHaveText(new RegExp(rent.text));
+  await doneRent;
+  await page.keyboard.up('Space');
+});
+
+test('Focus warns that the displayed order is stale after an overlapping save cannot be reread', async ({ page }) => {
+  const resetOrder = [milk, rent, { ...books, tier: 'queue' }];
+  let tasks = [books, milk, rent];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+  const resetting = Promise.withResolvers();
+  await page.route('**' + orderWrite, route => {
+    const { ids } = route.request().postDataJSON();
+    if (!ids.length) return resetting.resolve(route);
+    expect(ids).toEqual([books.id, rent.id]);
+    tasks = [books, { ...rent, tier: 'placed' }, milk];
+    return route.fulfill({ json: { tasks } });
+  });
+  await page.route(focusRead, route => route.fulfill(unavailable), { times: 1 });
+  await reset.click();
+  const resetWrite = await resetting.promise;
+  const reordered = page.waitForResponse(response => response.url().endsWith(orderWrite));
+  await page.getByRole('listitem').filter({ hasText: rent.text }).press('Alt+ArrowUp');
+  await reordered;
+  tasks = resetOrder;
+  await resetWrite.fulfill({ json: { tasks } });
+  const warning = page.getByText("Couldn't refresh the saved order. Use Refresh to try again.");
+  const titles = page.locator('#list .row-title');
+  await expect(warning).toBeVisible();
+  await expect(titles).toHaveText([books.text, milk.text, rent.text]);
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(titles).toHaveText([milk.text, rent.text, books.text]);
+  await expect(warning).toBeHidden();
+});

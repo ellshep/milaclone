@@ -1,7 +1,14 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { focusRead, orderWrite, books, rent, holdResponseBodies } = require('./focus-response-fixtures');
+const {
+  focusRead,
+  orderWrite,
+  books,
+  rent,
+  holdResponseBodies,
+  countFocusReads,
+} = require('./focus-response-fixtures');
 
 for (const action of ['reorder', 'Done']) {
   test(`Focus skips reconciliation for a covered PUT before ${action}`, async ({ page }) => {
@@ -13,15 +20,7 @@ for (const action of ['reorder', 'Done']) {
     const reset = page.getByRole('button', { name: 'Reset order' });
     await expect(reset).toBeVisible();
 
-    const reads = await page.evaluateHandle(() => {
-      const fetch = window.fetch.bind(window);
-      const reads = [];
-      window.fetch = (...args) => {
-        if (args[0] === '/api/focus?limit=all') reads.push(args[0]);
-        return fetch(...args);
-      };
-      return reads;
-    });
+    const readCount = await countFocusReads(page);
     const [body] = await holdResponseBodies(page, orderWrite);
     await page.route('**' + orderWrite, route => {
       const { ids } = route.request().postDataJSON();
@@ -55,7 +54,7 @@ for (const action of ['reorder', 'Done']) {
 
     body.release();
     await body.settled;
-    expect(await reads.evaluate(requests => requests.length)).toBe(1);
+    expect(await readCount()).toBe(1);
     await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
   });
 }

@@ -11,6 +11,7 @@ const {
   unavailable,
   holdResponseBodies,
   watchFocusRead,
+  countFocusReads,
 } = require('./focus-response-fixtures');
 
 test('a refresh started during an order response body keeps the committed list if it fails', async ({ page }) => {
@@ -85,15 +86,7 @@ test('Focus does not report a failed order whose snapshot Refresh already accept
   const reset = page.getByRole('button', { name: 'Reset order' });
   await expect(reset).toBeVisible();
 
-  const refreshReads = await page.evaluateHandle(() => {
-    const fetch = window.fetch.bind(window);
-    const reads = [];
-    window.fetch = (url, init) => {
-      if (url === '/api/focus?limit=all') reads.push(url);
-      return fetch(url, init);
-    };
-    return reads;
-  });
+  const readCount = await countFocusReads(page);
   const [body] = await holdResponseBodies(page, orderWrite);
   await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
   await reset.click();
@@ -108,7 +101,7 @@ test('Focus does not report a failed order whose snapshot Refresh already accept
 
   body.release();
   await body.settled;
-  expect(await refreshReads.evaluate(reads => reads.length)).toBe(1);
+  expect(await readCount()).toBe(1);
   await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
 });
 
@@ -383,9 +376,17 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
       await page.getByRole('button', { name: 'Reset order' }).click();
       await expect(page.getByText("Couldn't save the new order. Try again.")).toBeVisible();
       await expect(namedWarning).toBeVisible();
+      const renamed = 'Pay December rent';
+      const updated = committed.map(task => (task.id === rent.id ? { ...task, text: renamed } : task));
+      const refresh = page.getByRole('button', { name: 'Refresh' });
+      const updatedWarning = page.getByText(`${renamed} — ${message}`);
+      await page.route(focusRead, route => route.fulfill({ json: { tasks: updated } }), { times: 1 });
+      await refresh.click();
+      await expect(page.getByRole('listitem').filter({ hasText: renamed })).toBeVisible();
+      await expect(updatedWarning).toBeVisible();
       await page.route(focusRead, route => route.fulfill({ json: { tasks: committed.slice(0, 3) } }), { times: 1 });
-      await page.getByRole('button', { name: 'Refresh' }).click();
-      await expect(namedWarning).toBeHidden();
+      await refresh.click();
+      await expect(updatedWarning).toBeHidden();
     } else if (doneTask) {
       await page.route(`**/api/focus/${doneTask.id}/done`, route => route.fulfill({ json: { ok: true } }), {
         times: 1,

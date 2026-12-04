@@ -64,4 +64,27 @@ async function watchFocusRead(page, count = 1) {
   return reads.map(({ promise }, index) => ({ handled: promise, headers: { 'X-Test-Focus-Read': String(index) } }));
 }
 
-module.exports = { focusRead, orderWrite, books, rent, milk, unavailable, holdResponseBodies, watchFocusRead };
+async function countFocusReads(page) {
+  const reads = await page.evaluateHandle(() => {
+    const fetch = window.fetch.bind(window);
+    const count = { value: 0 };
+    window.fetch = (url, init) => {
+      if (url === '/api/focus?limit=all') count.value++;
+      return fetch(url, init);
+    };
+    return count;
+  });
+  return () => reads.evaluate(count => count.value);
+}
+
+module.exports = {
+  focusRead,
+  orderWrite,
+  books,
+  rent,
+  milk,
+  unavailable,
+  holdResponseBodies,
+  watchFocusRead,
+  countFocusReads,
+};
