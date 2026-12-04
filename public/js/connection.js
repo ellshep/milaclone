@@ -3,7 +3,8 @@ const banner = document.createElement('div');
 banner.id = 'offline-banner';
 banner.setAttribute('role', 'status');
 banner.setAttribute('aria-live', 'polite');
-document.body.prepend(banner);
+const mount = document.querySelector('[data-connection-banner]') ?? document.body;
+mount.prepend(banner);
 
 let offline = false;
 

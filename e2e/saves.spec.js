@@ -329,12 +329,13 @@ test.describe('Quick notes, with a fake clock', () => {
     }
     expect(net.attempts).toBe(7); // the first save plus six retries
     await expect(page.locator('#offline-banner')).toBeVisible();
-    await expect(page.locator('#toast')).not.toContainText("Still can't save"); // #243 keeps the banner instead
 
     net.down = false;
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect.poll(async () => (await serverTasks(page, id))[0].status).toBe('done');
     expect(net.attempts).toBe(8);
+    await expect(page.locator('#offline-banner')).toBeHidden();
+    await expect(page.locator('#toast')).not.toContainText("Still can't save");
   });
 });
 

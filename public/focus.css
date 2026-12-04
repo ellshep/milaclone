@@ -82,22 +82,36 @@ ol {
   padding: 0;
 }
 
-/* ---- Controls: only while the pointer is over the page ---- */
+.focus-header {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.focus-header #offline-banner {
+  position: static;
+}
 
 .controls {
-  position: fixed;
-  top: calc(18px + env(safe-area-inset-top));
-  right: calc(22px + env(safe-area-inset-right));
+  width: fit-content;
+  margin: 18px calc(22px + env(safe-area-inset-right)) 0 auto;
   display: flex;
   align-items: center;
   gap: 18px;
   opacity: 0;
+  pointer-events: auto;
   transition: opacity 0.2s;
   font-size: 0.95rem;
 }
 
+#offline-banner:empty + .controls {
+  margin-top: calc(18px + env(safe-area-inset-top));
+}
+
 body:hover .controls,
-.controls:focus-within {
+.controls:focus-within,
+#offline-banner:not(:empty) + .controls {
   opacity: 1;
 }
 

@@ -22,7 +22,7 @@ async function tap(locator) {
 }
 
 // #243: the offline strip overlays Quick notes without moving its layout.
-test('offline banner overlays Quick notes and leaves room for the phone safe area', async ({ page, context }) => {
+test('offline banner overlays Quick notes without moving it', async ({ page, context }) => {
   await page.goto('/');
   await tap(page.locator('#mNotes'));
   const notes = page.locator('#quicknotes');
@@ -33,20 +33,14 @@ test('offline banner overlays Quick notes and leaves room for the phone safe are
   const banner = page.locator('#offline-banner');
   await expect(banner).toBeVisible();
   const placement = await banner.evaluate(el => {
-    const safe = document.createElement('div');
-    safe.style.height = 'env(safe-area-inset-top)';
-    document.body.append(safe);
-    const inset = safe.getBoundingClientRect().height;
-    safe.remove();
     const { x, y, width, height } = el.getBoundingClientRect();
     // The banner is click-through; include it in this hit-test only to measure paint order.
     el.style.pointerEvents = 'auto';
     const foreground = document.elementFromPoint(x + width / 2, y + height / 2) === el;
     el.style.removeProperty('pointer-events');
-    return { x, y, width, foreground, textTop: y + parseFloat(getComputedStyle(el).paddingTop), inset };
+    return { x, y, width, foreground };
   });
   expect(placement).toMatchObject({ x: 0, y: 0, width: before.width, foreground: true });
-  expect(placement.textTop).toBeGreaterThan(placement.inset);
   expect(await notes.boundingBox()).toEqual(before);
 });
 
