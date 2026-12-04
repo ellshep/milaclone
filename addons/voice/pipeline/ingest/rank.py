@@ -301,9 +301,12 @@ def log_runs(doc: dict | None) -> list[dict]:
             if text.strip():
                 raise ValueError("invalid Filing log history without run headings")
         else:
-            if (any(_LOG_STAMP.fullmatch(line.strip()) for line in text.split("\n"))
-                    and not _LOG_DECISION.fullmatch(text)):
-                raise ValueError("invalid Filing log history with a run timestamp outside its heading")
+            lines = text.split("\n")
+            for i, line in enumerate(lines):
+                if _LOG_STAMP.fullmatch(line.strip()) and (
+                    not _LOG_DECISION.fullmatch(text) or _LOG_DECISION.fullmatch("\n".join(lines[:i]))
+                ):
+                    raise ValueError("invalid Filing log history with a run timestamp outside its heading")
             runs[-1]["lines"].append(text)
     return runs
 

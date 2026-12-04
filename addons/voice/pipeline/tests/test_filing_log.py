@@ -471,9 +471,9 @@ def test_rejected_move_then_trash_pauses_logging_until_the_original_is_restored(
     {"type": "doc", "content": [
         {"type": "heading", "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},
         {"type": "paragraph", "content": [
-            {"type": "text", "text": "A decision from the first run"},
+            {"type": "text", "text": 'Left "Buy stamps" in the Inbox: Mail'},
             {"type": "hardBreak"}, {"type": "text", "text": "2026-11-20 03:00 UTC"},
-            {"type": "hardBreak"}, {"type": "text", "text": "A decision from the second run"},
+            {"type": "hardBreak"}, {"type": "text", "text": 'Left "Read report" in the Inbox: Review'},
         ]},
     ]},
     {"type": "doc", "content": [
