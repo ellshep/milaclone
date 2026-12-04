@@ -39,11 +39,14 @@ Data lives in three named volumes, so `docker compose down` keeps it:
 | `milaclone_uploads`  | `/app/public/uploads` | uploaded images/files       |
 | `milaclone_ts_state` | `/var/lib/tailscale`  | the sidecar's node identity |
 
-Back up the board with:
+Download a consistent board snapshot while the app is running with:
 
 ```bash
-docker compose cp app:/data/board.db ./backup-$(date +%F).db
+curl --fail --show-error http://localhost:8182/api/backup -o "backup-$(date +%F).db"
 ```
+
+Use the backup endpoint instead of copying the live database file. The file
+alone can omit committed edits in SQLite's write-ahead log.
 
 To ship a new version, see [Deploying to the server](#deploying-to-the-server).
 `docker compose down -v` wipes the volumes and resets to a blank canvas — it
@@ -169,8 +172,10 @@ before starting the older version. The restored database reflects the board
 at the time of the snapshot.
 
 Versions before [R6 move history](focus-redesign.md#decisions) cannot read the
-grouped move record. Before rolling back to one, save the current database and
-restore the `board.pre-moves-*.db` snapshot if it exists. It restores the board
+grouped move record. Before rolling back to one, save a consistent snapshot of
+the current board through `/api/backup`. Stop `app` before replacing the database
+with the `board.pre-moves-*.db` snapshot, if it exists. Do not pair that snapshot
+with the newer database's `-wal` or `-shm` files. The snapshot restores the board
 as it was at the time of the migration. If the database you keep contains
 grouped move records, stop the `ranker` service before rolling back and keep
 `RANK_SCHEDULE=off` while running the older version. This keeps the older
