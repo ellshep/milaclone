@@ -184,12 +184,13 @@ for (const outcome of ['a fresh recovery read', 'a usable PUT after a 503', 'a f
     await replacement.handled;
     const titles = page.locator('#list .row-title');
     await expect(titles).toHaveText((readSucceeds ? laterClientOrder : initial).map(task => task.text));
+    const warning = page.getByText("Couldn't save the new order. Try again.");
+    await expect(warning).toBeHidden();
 
     reorderBody.release();
     await reorderBody.settled;
     const displayed = readSucceeds ? laterClientOrder : bodyFails ? initial : committed;
     await expect(titles).toHaveText(displayed.map(task => task.text));
-    const warning = page.getByText("Couldn't save the new order. Try again.");
     if (bodyFails) await expect(warning).toBeVisible();
     else await expect(warning).toBeHidden();
     expect(reads).toBe(2);
@@ -311,11 +312,9 @@ async function holdReorderDuringResetRecovery(page) {
   await expect(reset).toBeVisible();
   const initialRead = Promise.withResolvers();
   await page.route(focusRead, route => initialRead.resolve(route), { times: 1 });
-  await page.route(
-    '**' + orderWrite,
-    route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }),
-    { times: 1 }
-  );
+  await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }), {
+    times: 1,
+  });
   await reset.click();
   const staleRead = await initialRead.promise;
 
@@ -338,38 +337,62 @@ async function holdReorderDuringResetRecovery(page) {
   return { body, recovery: await replacementRead.promise, outcomes, committed };
 }
 
-for (const action of ['reorder', 'Done']) {
+for (const action of ['reorder', 'Done', 'Done on Rent']) {
   test(`Focus displays a confirmed order after a later ${action} rejects`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const { body, recovery, outcomes, committed } = await holdReorderDuringResetRecovery(page);
     await page.route(focusRead, route => route.fulfill({ ...unavailable, headers: outcomes[1].headers }), { times: 1 });
     const rejecting = Promise.withResolvers();
-    const warning = page.getByText(
-      action === 'Done' ? "Couldn't mark it done. Try again." : "Couldn't save the new order. Try again."
-    );
-    if (action === 'Done') {
-      await page.route(`**/api/focus/${milk.id}/done`, route => rejecting.resolve(route));
+    const doneTask = action === 'Done' ? milk : action === 'Done on Rent' ? rent : null;
+    const message = doneTask ? "Couldn't mark it done. Try again." : "Couldn't save the new order. Try again.";
+    const warning = page.getByText(message);
+    const rentRow = page.getByRole('listitem').filter({ hasText: rent.text });
+    if (doneTask) {
+      await page.route(`**/api/focus/${doneTask.id}/done`, route => rejecting.resolve(route));
       await page.getByRole('link', { name: 'Three' }).click();
-      await page.getByRole('button', { name: `Hold to finish: ${milk.text}` }).evaluate(button => button.click());
+      await page.getByRole('button', { name: `Hold to finish: ${doneTask.text}` }).evaluate(button => button.click());
     } else {
       await page.route('**' + orderWrite, route => rejecting.resolve(route));
-      await page.getByRole('listitem').filter({ hasText: rent.text }).press('Alt+ArrowUp');
+      await rentRow.press('Alt+ArrowUp');
     }
     const laterAction = await rejecting.promise;
-    const readResult = action === 'Done' ? unavailable : { json: { tasks: committed } };
+    const readResult = doneTask ? unavailable : { json: { tasks: committed } };
     await recovery.fulfill({ ...readResult, headers: outcomes[0].headers });
     await outcomes[0].handled;
-    await laterAction.fulfill({ status: 400, json: { error: 'Action rejected' } });
+    if (doneTask === rent) await laterAction.abort('failed');
+    else await laterAction.fulfill({ status: 400, json: { error: 'Action rejected' } });
     await expect(warning).toBeVisible();
     await outcomes[1].handled;
     body.release();
     await body.settled;
 
-    const titles = action === 'Done' ? '#three .title' : '#list .row-title';
+    const titles = doneTask ? '#three .title' : '#list .row-title';
     const expected = [books.text, milk.text, laundry.text];
-    if (action !== 'Done') expected.push(rent.text);
+    if (!doneTask) expected.push(rent.text);
     await expect(page.locator(titles)).toHaveText(expected);
     await expect(warning).toBeVisible();
+    if (!doneTask) await expect(rentRow).toBeFocused();
+    if (doneTask === rent) {
+      const namedWarning = page.getByText(`${rent.text} — ${message}`);
+      await expect(namedWarning).toBeVisible();
+      await page.getByRole('link', { name: 'List' }).click();
+      await expect(namedWarning).toBeVisible();
+      await expect(rentRow).toBeVisible();
+      await page.route('**' + orderWrite, route => route.fulfill({ status: 400, json: {} }), { times: 1 });
+      await page.route(focusRead, route => route.fulfill({ json: { tasks: committed } }), { times: 1 });
+      await page.getByRole('button', { name: 'Reset order' }).click();
+      await expect(page.getByText("Couldn't save the new order. Try again.")).toBeVisible();
+      await expect(namedWarning).toBeVisible();
+      await page.route(focusRead, route => route.fulfill({ json: { tasks: committed.slice(0, 3) } }), { times: 1 });
+      await page.getByRole('button', { name: 'Refresh' }).click();
+      await expect(namedWarning).toBeHidden();
+    } else if (doneTask) {
+      await page.route(`**/api/focus/${doneTask.id}/done`, route => route.fulfill({ json: { ok: true } }), {
+        times: 1,
+      });
+      await page.getByRole('button', { name: `Hold to finish: ${doneTask.text}` }).evaluate(button => button.click());
+      await expect(warning).toBeHidden();
+    }
   });
 }
 

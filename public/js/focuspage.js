@@ -24,6 +24,7 @@ const TAP_MS = 300; // let go sooner than this and it was a tap: show the hint
 const CHEER_MS = 700; // green flood, check and pulse (focus.css .task.charged)
 const FADE_MS = 450; // focus.css .task.done
 const ORDER_REJECTED = "Couldn't save the new order. Try again.";
+const DONE_REJECTED = "Couldn't mark it done. Try again.";
 
 const TAB =
   '<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="46" /><circle class="charge" cx="50" cy="50" r="46" pathLength="100" /></svg>' +
@@ -33,15 +34,18 @@ const $ = sel => document.querySelector(sel);
 const threeEl = $('#three');
 const listEl = $('#list');
 const emptyEl = $('#empty');
+const doneErrorsEl = $('#done-errors');
 const resetBtn = $('#reset');
 const queueEl = $('#queue');
 
 let tasks = [];
+let tasksTruncated = false;
 let loadFailed = null;
 let listRequest = 0;
 let lastListSuccess = 0;
 let appliedListRequest = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
+const doneFailures = new Map();
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 let writingDone = 0;
 const orderWrites = new Set();
@@ -66,7 +70,10 @@ function el(tag, cls, text) {
   return n;
 }
 
-function showMessage(text) {
+function renderMessage() {
+  let text = tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.';
+  if (loadFailed) text = "Can't reach the board. Use refresh to try again.";
+  if (rejectedOrder.batch >= 0) text = ORDER_REJECTED;
   emptyEl.textContent = text;
   emptyEl.hidden = !text;
 }
@@ -74,7 +81,7 @@ function showMessage(text) {
 function showOrderRejection({ batch, committedAt }) {
   if (batch < Math.max(acceptedOrderBatch, rejectedOrder.batch)) return;
   rejectedOrder = { batch, request: listRequest, committedAt };
-  showMessage(ORDER_REJECTED);
+  renderMessage();
 }
 
 function showList(view, request, { batch, reconciling = false }) {
@@ -85,12 +92,15 @@ function showList(view, request, { batch, reconciling = false }) {
     return;
   }
   lastListSuccess = request;
-  if (request >= reconciliationRequest) {
-    reconciliationRequest = 0;
-    deferredList = null;
-  }
+  if (request >= reconciliationRequest) reconciliationRequest = 0;
+  if (!reconciliationRequest) deferredList = null;
   tasks = view.tasks;
+  tasksTruncated = view.counts?.open > tasks.length;
+  if (!tasksTruncated) {
+    for (const id of doneFailures.keys()) if (!tasks.some(task => task.id === id)) doneFailures.delete(id);
+  }
   appliedListRequest = request;
+  for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
   if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
   loadFailed = false;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
@@ -99,8 +109,7 @@ function showList(view, request, { batch, reconciling = false }) {
   if (orderCovered(rejectedOrder) || batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) {
     rejectedOrder.batch = -1;
   }
-  render({ preserveActions: reconciling || request === committedOrder.committedAt });
-  return true;
+  render();
 }
 
 async function load({ reconciling = false } = {}) {
@@ -131,9 +140,7 @@ async function load({ reconciling = false } = {}) {
 
 function markOverlappingOrders() {
   reconcileOrder = true;
-  for (const write of orderWrites) {
-    if (!write.committedAt) write.unordered = true;
-  }
+  for (const write of orderWrites) if (!write.committedAt) write.unordered = true;
 }
 
 function refreshAfterOverlappingWrites() {
@@ -150,15 +157,13 @@ function refreshAfterOverlappingWrites() {
   }
 }
 
-function render({ preserveActions = false } = {}) {
+function render() {
   const m = mode();
-  const focused = preserveActions && document.activeElement.closest('#list .row, #three .task');
+  const focused = document.activeElement.closest(m === 'three' ? '#three .task' : '#list .row');
   // Replacing or hiding the captured grip ends the drag without dropping it.
   const interruptedDrag = cancelDrag();
   const interruptedHold = holds.size > 0;
-  if (interruptedHold) {
-    for (const li of threeEl.children) clearHold(li);
-  }
+  for (const li of threeEl.children) clearHold(li);
   document.body.dataset.mode = m;
   for (const b of document.querySelectorAll('[data-mode-link]')) {
     b.setAttribute('aria-current', String(b.dataset.modeLink === m));
@@ -170,10 +175,9 @@ function render({ preserveActions = false } = {}) {
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed);
-  if (rejectedOrder.batch >= 0) showMessage(ORDER_REJECTED);
-  else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
-  else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
-  if (m === 'three') renderThree(preserveActions);
+  renderMessage();
+  renderDoneFailures();
+  if (m === 'three') renderThree();
   else renderList();
   if (focused) {
     const rows = m === 'three' ? threeEl : listEl;
@@ -185,7 +189,17 @@ function render({ preserveActions = false } = {}) {
 
 // ---- Three ---------------------------------------------------------------------
 
+function renderDoneFailures() {
+  const shown = mode() === 'three' ? tasks.slice(0, 3) : [];
+  doneErrorsEl.textContent = [...doneFailures]
+    .filter(([id]) => !shown.some(task => task.id === id))
+    .map(([, title]) => `${title} — ${DONE_REJECTED}`)
+    .join(' ');
+  doneErrorsEl.hidden = !doneErrorsEl.textContent;
+}
+
 function meta(task) {
+  if (doneFailures.has(task.id)) return el('p', 'meta due overdue', DONE_REJECTED);
   const p = el('p', 'meta');
   const due = dueLabel(task);
   if (due) p.append(el('span', 'due ' + task.tier, due));
@@ -236,14 +250,13 @@ function buildTask(task) {
 
 // Keyed by task id, so tasks that stay keep their place and state while a new
 // one slides in.
-function renderThree(preserveActions) {
+function renderThree() {
   const keep = new Map([...threeEl.children].map(li => [li.dataset.id, li]));
   const next = tasks.slice(0, 3).map(task => {
     let li = keep.get(task.id);
     if (li) {
       li.querySelector('.title').textContent = task.text;
-      const details = li.querySelector('.meta');
-      if (!preserveActions || !details.querySelector('.done-error')) details.replaceWith(meta(task));
+      li.querySelector('.meta').replaceWith(meta(task));
     } else {
       li = buildTask(task);
       if (threeEl.children.length) li.classList.add('enter');
@@ -259,10 +272,7 @@ function startHold(li) {
   if (holds.has(id) || li.classList.contains('charged')) return;
   li.classList.remove('hinting');
   li.classList.add('holding');
-  const timer = setTimeout(() => {
-    holds.delete(id);
-    finish(li);
-  }, HOLD_MS);
+  const timer = setTimeout(() => finish(li), HOLD_MS);
   holds.set(id, { at: performance.now(), timer });
 }
 
@@ -290,7 +300,8 @@ const pause = ms => new Promise(r => setTimeout(r, matchMedia('(prefers-reduced-
 
 async function finish(li) {
   const id = li.dataset.id;
-  li.classList.remove('holding', 'hinting');
+  clearHold(li);
+  li.classList.remove('hinting');
   li.classList.add('charged');
   navigator.vibrate?.(20);
   saving++;
@@ -317,10 +328,13 @@ async function finish(li) {
   saving--;
   if (!ok) {
     li.classList.remove('charged');
-    li.querySelector('.meta').replaceChildren(
-      el('span', 'due overdue done-error', "Couldn't mark it done. Try again.")
-    );
+    const task = tasks.find(t => t.id === id);
+    if (task || loadFailed || tasksTruncated)
+      doneFailures.set(id, task?.text ?? li.querySelector('.title').textContent);
+    if (task) threeEl.querySelector(`[data-id="${CSS.escape(id)}"] .meta`)?.replaceWith(meta(task));
+    renderDoneFailures();
   } else {
+    doneFailures.delete(id);
     tasks = tasks.filter(t => t.id !== id);
     render();
   }
@@ -379,31 +393,37 @@ async function saveOrder(ids) {
     write.committedAt = listCutoff;
     committedOrder = write;
     lastListSuccess = listCutoff;
+    reconcileOrder ||= recoveringOrder !== null;
+    recoveringOrder = null;
+    if (rejectedOrder.batch >= 0 && rejectedOrder.committedAt) {
+      rejectedOrder.batch = -1;
+      renderMessage();
+    }
     const body = r.json().then(view => {
       setOnline(epoch, cutoff);
       return view;
     });
     if (write.unordered) {
       void body.catch(() => {});
-      return false;
+      return;
     }
-    replacingRecovery = Boolean(reconcileOrder || recoveringOrder || reconciliationRequest);
+    replacingRecovery = reconcileOrder || reconciliationRequest !== 0;
     if (replacingRecovery) refreshAfterOverlappingWrites();
     const view = await body;
-    return showList(view, listCutoff, { batch });
+    if (orderWrites.has(write)) showList(view, listCutoff, { batch });
   } catch {
-    if (write.committedAt) return orderCovered(write);
+    if (write.committedAt) return;
     orderWrites.delete(write);
     // A read started before this rejection cannot replace its recovery read.
     if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
     else await load();
     showOrderRejection(write);
     refreshAfterOverlappingWrites();
-    return true;
   } finally {
     if (orderWrites.delete(write)) {
-      if (!write.unordered && write.committedAt === lastListSuccess && !orderCovered(write)) {
-        if (replacingRecovery && !reconcileOrder && !reconciliationRequest && !recoveringOrder) showOrderRejection(write);
+      if (!write.unordered && write.committedAt === lastListSuccess) {
+        if (replacingRecovery && !reconcileOrder && !reconciliationRequest && !recoveringOrder)
+          showOrderRejection(write);
         else recoveringOrder = write;
       }
       refreshAfterOverlappingWrites();
@@ -419,7 +439,7 @@ const { isDragging, cancelDrag } = attachFocusDrag(listEl, {
   onEnd: refreshAfterOverlappingWrites,
 });
 
-listEl.addEventListener('keydown', async e => {
+listEl.addEventListener('keydown', e => {
   const li = e.target.closest('.row.movable');
   if (!li || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
   e.preventDefault();
@@ -428,9 +448,7 @@ listEl.addEventListener('keydown', async e => {
   const target = movable[e.key === 'ArrowUp' ? i - 1 : i + 1];
   if (!target) return;
   const ids = placementAfterDrop(tasks, li.dataset.id, target.id, e.key === 'ArrowDown');
-  if (!ids) return;
-  if (!(await saveOrder(ids))) return;
-  listEl.querySelector(`.row[data-id="${CSS.escape(li.dataset.id)}"]`)?.focus();
+  if (ids) saveOrder(ids);
 });
 
 resetBtn.addEventListener('click', () => saveOrder([]));
