@@ -284,7 +284,7 @@ def test_filing_log_explains_what_was_left(monkeypatch):
     tasks += [task("odd", "rest", inbox=True), task("mute", "rest", inbox=True)]
     client = FakeClient(tasks, lists=LISTS)
     files(monkeypatch, *[("Errands", "errand")] * (rank.FILE_CAP + 1), ("Garage", "a garage job"))
-    client.gone = [{"id": "t0", "reason": "it left the Inbox before the move"}]
+    client.gone = [{"id": "t0", "reason": "it left the Inbox\nbefore the move"}]
     assert rank.run(FAKE, client, "one-tier") == 0
     lines = rank.log_runs(client.log["data"]["doc"])[0]["lines"]
     assert lines[0] == 'Not moved "T0": it left the Inbox before the move'

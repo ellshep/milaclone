@@ -141,6 +141,17 @@ test('ordinary edits leave the selected Logs board and its owner block intact', 
   await call('DELETE', itemPath(board));
 });
 
+test('ordinary note writes preserve their data without marking a Filing log', async () => {
+  const home = (await get('/api/root')).body.rootCanvasId;
+  const created = await post('/api/item', { canvasId: home, type: 'note', data: { filingLog: true } });
+  assert.equal(created.status, 200);
+  assert.equal(created.body.data.filingLog, true);
+  assert.equal((await state()).body.filingLog, null);
+  const edited = await patch(itemPath(created.body), { data: { filingLog: 'note value' } });
+  assert.equal(edited.body.data.filingLog, 'note value');
+  await call('DELETE', itemPath(created.body));
+});
+
 test('stale Logs board choices conflict at the server', async () => {
   const home = (await get('/api/root')).body.rootCanvasId;
   const board = { canvasId: home, type: 'board', data: { title: 'Personal' } };
@@ -238,7 +249,11 @@ test('the same filing log resumes after restore and can be replaced only after p
     assert.notEqual(snapshot.filingLogRevision, moved.filingLogRevision);
     await patch(itemPath(log), { data: original });
   }
-  assert.equal((await patch(itemPath(log), append, token)).body.data.text, 'Updated history');
+  await patch(itemPath(log), { data: { title: 'Renamed after the snapshot' } });
+  const appended = await patch(itemPath(log), append, token);
+  assert.equal(appended.status, 200);
+  assert.equal(appended.body.data.text, 'Updated history');
+  assert.equal(appended.body.data.title, 'Renamed after the snapshot');
   assert.equal((await post(movePath, nextMove, token)).status, 409);
   assert.deepEqual((await state()).body.filingLog, { id: log.id, canvasId });
 

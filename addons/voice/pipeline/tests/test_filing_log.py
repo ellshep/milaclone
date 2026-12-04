@@ -147,6 +147,7 @@ def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     assert board_api.run() == 0
     assert board_api.items["home"] == [board] and board_api.items["logs"] == [log]
+    assert log["data"]["title"] == "Renamed by the owner"
     assert log["data"]["doc"] == {"type": "doc", "content": [
         {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-23 03:00 UTC"}]},
         {"type": "paragraph", "content": [{"type": "text", "text": "No Inbox tasks to file."}]},
@@ -191,6 +192,7 @@ def test_ranker_moves_marked_log_to_oldest_logs_board_with_history(board_api, mo
     assert older["_childAgentAccess"] and not newer["_childAgentAccess"]
     assert board_api.items["older"] == [personal, copy, malformed_unmarked, legacy]
     assert personal["data"]["text"] == "Personal notes"
+    assert legacy["data"]["title"] == "Renamed log"
     assert legacy["data"]["doc"] == {"type": "doc", "content": [
         {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-22 03:00 UTC"}]},
         {"type": "paragraph", "content": [{"type": "text", "text": "No Inbox tasks to file."}]},
@@ -473,6 +475,14 @@ def test_rejected_move_then_trash_pauses_logging_until_the_original_is_restored(
             {"type": "hardBreak"}, {"type": "text", "text": "2026-11-20 03:00 UTC"},
             {"type": "hardBreak"}, {"type": "text", "text": "A decision from the second run"},
         ]},
+    ]},
+    {"type": "doc", "content": [
+        {"type": "heading", "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},
+        {"type": "paragraph", "content": [
+            {"type": "text", "text": 'Left "Buy stamps" in the Inbox: Mail'},
+            {"type": "hardBreak"}, {"type": "text", "text": "2026-11-20 03:00 UTC"},
+        ]},
+        {"type": "paragraph", "content": [{"type": "text", "text": 'Moved "Receipts" to Admin: Expenses'}]},
     ]},
     {"type": "doc", "content": [
         {"type": "heading", "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},

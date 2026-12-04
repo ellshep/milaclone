@@ -203,7 +203,6 @@ router.post('/api/item', filingLogAuth, (req, res) => {
     createdAt: Date.now(),
   };
   if (filingLog && item.type === 'document') item.data.filingLog = true;
-  else if (typeof item.data === 'object') delete item.data.filingLog;
   if (RICH_TYPES.has(item.type)) item.data = toRich(item.data);
   if (Array.isArray(item.data.tasks)) {
     const tasks = tasklist.withIds(item.data.tasks, () => id('t_'));
@@ -285,7 +284,7 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
     return res.status(400).json({ error: 'bad parentItemId' });
   }
   if (b.data && typeof b.data === 'object') {
-    delete b.data.filingLog;
+    if (it.type === 'document') delete b.data.filingLog;
     const stored = it.data.tasks;
     const storedEntries = it.data.entries;
     const { childCanvasId: ignoredChild, __proto__: ignoredProto, ...changes } = b.data; // oxlint-disable-line no-unused-vars -- never merge structural keys
@@ -321,7 +320,7 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
       stmt.updateCanvas.run(childCanvas);
     }
     saveItem(it);
-    if (filingLog) recordFilingLog(it.canvasId, it.id);
+    if (filingLog) recordFilingLog(it.canvasId);
     return true;
   })();
   if (!saved) return res.status(409).json({ error: 'filing log source or destination changed' });

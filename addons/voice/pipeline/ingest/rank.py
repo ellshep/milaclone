@@ -248,18 +248,19 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
         return [note or "No Inbox tasks to file."]
 
     def line(d):
+        reason = " ".join(d["reason"].split()) or "no reason given"
         if d.get("skipped"):
-            return f'Not moved "{d["text"]}": {d["reason"]}'
+            return f'Not moved "{d["text"]}": {reason}'
         if d["list"]:
-            return f'Moved "{d["text"]}" to {d["list"]}: {d["reason"]}'
-        return f'Left "{d["text"]}" in the Inbox: {d["reason"]}'
+            return f'Moved "{d["text"]}" to {d["list"]}: {reason}'
+        return f'Left "{d["text"]}" in the Inbox: {reason}'
     return [line(d) for d in decisions]
 
 
 _LOG_INLINE = ("text", "hardBreak")
 _LOG_BLOCKS = ("heading", "paragraph")
 _LOG_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:[A-Z]{2,8}|ChST|[+-]\d{2}(?:\d{2})?)", re.ASCII)
-_LOG_DECISION = re.compile(r'(?:Moved ".*" to .+|Left ".*" in the Inbox|Not moved ".*"): .+', re.DOTALL)
+_LOG_DECISION = re.compile(r'(?:Moved ".*" to .+|Left ".*" in the Inbox|Not moved ".*"): [^\r\n]+', re.DOTALL)
 
 
 def _node_text(node: object, allowed: tuple[str, ...]) -> str:
@@ -324,7 +325,7 @@ def log_card(runs: list[dict]) -> dict:
         content.append(node("heading", r["at"], level=2))
         content += [node("paragraph", line) for line in r["lines"]]
         text += [r["at"], *r["lines"], ""]
-    return {"title": LOG_TITLE, "doc": {"type": "doc", "content": content},
+    return {"doc": {"type": "doc", "content": content},
             "text": "\n".join(text[:-1])}
 
 
@@ -349,7 +350,7 @@ def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) 
         if card:
             client.update_item(card["id"], data, card.get("filingLogRevision"))
         else:
-            client.add_filing_card(logs, "document", data, items)
+            client.add_filing_card(logs, "document", {"title": LOG_TITLE, **data}, items)
     except (TaskAPIError, ValueError, RecursionError) as e:
         log("rank.log_failed", error=str(e), moves=moves or [])
 
