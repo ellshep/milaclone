@@ -8,6 +8,7 @@ const express = require('express');
 
 const { stmt, rootCanvasId, rowToItem } = require('./db');
 const { focusView, markDone, setPlacements, parseLimit, LIMIT_MAX } = require('./focus');
+const { normMove } = require('./tasklist');
 
 const router = express.Router();
 
@@ -28,7 +29,9 @@ router.get('/api/todos', (req, res) => {
         title: it.data.title || 'To-do',
         color: it.color || null,
         tags: Array.isArray(it.data.tags) ? it.data.tags : [],
-        tasks: Array.isArray(it.data.tasks) ? it.data.tasks : [],
+        tasks: Array.isArray(it.data.tasks)
+          ? it.data.tasks.map(task => ({ ...task, moved: normMove(task.moved) }))
+          : [],
         createdAt: it.createdAt,
       };
     });

@@ -168,6 +168,11 @@ save a copy of the current database and restore the pre-migration snapshot
 before starting the older version. The restored database reflects the board
 at the time of the snapshot.
 
+Versions before [R6 move history](focus-redesign.md#decisions) cannot read the
+grouped move record. Before rolling back to one, save the current database and
+restore the `board.pre-moves-*.db` snapshot if it exists. It restores the board
+as it was at the time of the migration.
+
 Roll back by pointing the same loop at the previous commit:
 
 ```bash

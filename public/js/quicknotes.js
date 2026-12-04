@@ -118,7 +118,7 @@ function normTask(t) {
     note: typeof t.note === 'string' ? t.note : '',
     noteStyle: t.noteStyle && typeof t.noteStyle === 'object' ? t.noteStyle : {},
     createdAt: t.createdAt || null,
-    moved: t.moved ?? null,
+    moved: t.moved && typeof t.moved === 'object' && !Array.isArray(t.moved) ? t.moved : null,
   };
 }
 

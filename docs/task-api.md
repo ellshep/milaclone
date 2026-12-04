@@ -168,7 +168,8 @@ live to-do card, or sits under the Templates board). The request still accepts
 `movedBy` (1–40 characters such as `ranker`, `voice` or `owner`; default `api`,
 like `source`) and `moveReason` (optional, up to 500 characters). The response
 records the move as `moved: { from, at, by, reason }`: the old list id, the move
-time in epoch milliseconds, who moved it and why (`null` if omitted).
+time in epoch milliseconds, who moved it and why (`null` if omitted). Fields
+unavailable in migrated move history are `null`.
 Naming the list the task is already in moves nothing and leaves the record as
 it was. A device still holding the old list loses any edit it saves to a moved
 task, by the same rule as a task deleted elsewhere (the three-way merge).
