@@ -59,6 +59,19 @@ function badParent(parentItemId, canvasId, selfId, selfType) {
   return !p || p.type !== 'column' || p.canvasId !== canvasId || p.id === selfId;
 }
 
+function itemLinkError(it, data) {
+  if (!data || typeof data !== 'object') return null;
+  if (Object.hasOwn(data, 'childCanvasId') && data.childCanvasId !== it.data?.childCanvasId) {
+    return 'bad childCanvasId';
+  }
+  if (it.type === 'shortcut' && Object.hasOwn(data, 'targetCanvasId')) {
+    if (typeof data.targetCanvasId !== 'string' || !stmt.getCanvas.get(data.targetCanvasId)) {
+      return 'bad targetCanvasId';
+    }
+  }
+  return null;
+}
+
 // A pinned comment's thread (#182): the union by entry id of what is stored and
 // what the client last saw plus its reply, ordered by `at`, so two devices
 // replying at once both keep theirs. `text` follows the merged entries.
@@ -180,6 +193,8 @@ router.patch('/api/item/:id', (req, res) => {
   if (!row) return res.status(404).json({ error: 'not found' });
   const it = rowToItem(row);
   const b = req.body || {};
+  const linkError = itemLinkError(it, b.data);
+  if (linkError) return res.status(400).json({ error: linkError });
   for (const k of ['x', 'y', 'w', 'h', 'z']) {
     if (b[k] != null) it[k] = Math.round(b[k]);
   }
@@ -245,10 +260,15 @@ router.patch('/api/item/:id', (req, res) => {
 router.patch('/api/items', (req, res) => {
   const updates = (req.body && req.body.updates) || [];
   for (const u of updates) {
-    const row = u.parentItemId !== undefined && stmt.getItem.get(u.id);
-    if (row && badParent(u.parentItemId, row.canvasId, row.id, row.type)) {
+    if (u.parentItemId === undefined && !u.data) continue;
+    const row = stmt.getItem.get(u.id);
+    if (!row) continue;
+    if (u.parentItemId !== undefined && badParent(u.parentItemId, row.canvasId, row.id, row.type)) {
       return res.status(400).json({ error: 'bad parentItemId', id: u.id });
     }
+    // This route still only saves positions and parents, but refuses invalid links.
+    const linkError = u.data && itemLinkError(rowToItem(row), u.data);
+    if (linkError) return res.status(400).json({ error: linkError, id: u.id });
   }
   db.transaction(() => {
     for (const u of updates) {
