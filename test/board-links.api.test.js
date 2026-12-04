@@ -46,12 +46,19 @@ const readCard = async item => {
 // #239: a single edit must not change a board card's owned canvas.
 test('a board edit refuses a different child and accepts its current child', async () => {
   const board = await postItem('board', { title: 'Renovation plan' });
+  const alternate = await postItem('board', { title: 'Lighting plan' });
   const { childCanvasId } = board.data;
-  const rejected = await patchItem(board, { x: 360, data: { childCanvasId: `${childCanvasId}_missing` } });
+  const rejected = await patchItem(board, {
+    x: 360,
+    data: { childCanvasId: alternate.data.childCanvasId, title: 'Updated renovation plan' },
+  });
   assert.equal(rejected.status, 400);
+  assert.deepEqual(await rejected.json(), { error: 'bad childCanvasId' });
   const saved = await readCard(board);
   assert.equal(saved.data.childCanvasId, childCanvasId);
   assert.equal(saved.x, board.x);
+  assert.equal(saved._childTitle, 'Renovation plan');
+  assert.equal((await readCard(alternate))._childTitle, 'Lighting plan');
 
   const accepted = await patchItem(board, { x: 360, data: { childCanvasId } });
   assert.equal(accepted.status, 200);
@@ -61,14 +68,25 @@ test('a board edit refuses a different child and accepts its current child', asy
 // #239: bulk edits must refuse a child link even on an item that owns no board.
 test('an invalid child link rejects the whole bulk edit', async () => {
   const board = await postItem('board', { title: 'Site measurements' });
+  const alternate = await postItem('board', { title: 'Room layouts' });
   const note = await postItem('note', { body: 'Measure the kitchen doorway' });
   const move = { id: board.id, x: 240, data: board.data };
-  const response = await write('PATCH', '/api/items', {
-    updates: [move, { id: note.id, data: { childCanvasId: null } }],
-  });
-  assert.equal(response.status, 400);
-  assert.deepEqual(await response.json(), { error: 'bad childCanvasId', id: note.id });
-  assert.equal((await readCard(board)).x, board.x);
+  for (const [item, childCanvasId] of [
+    [alternate, board.data.childCanvasId],
+    [note, null],
+  ]) {
+    const response = await write('PATCH', '/api/items', {
+      updates: [move, { id: item.id, x: 360, data: { childCanvasId } }],
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: 'bad childCanvasId', id: item.id });
+    const saved = await readCard(item);
+    assert.equal(saved.data.childCanvasId, item.data.childCanvasId);
+    assert.equal(saved.x, item.x);
+    const unmoved = await readCard(board);
+    assert.equal(unmoved.x, board.x);
+    assert.equal(unmoved.data.childCanvasId, board.data.childCanvasId);
+  }
 
   assert.equal((await write('PATCH', '/api/items', { updates: [move] })).status, 200);
   assert.equal((await readCard(board)).x, 240);
@@ -98,17 +116,51 @@ test('single and bulk edits accept an unchanged legacy child link', async () => 
   const childCanvasId = [board.data.childCanvasId];
   stmt.updateItem.run({ ...stmt.getItem.get(board.id), data: JSON.stringify({ childCanvasId }) });
 
-  const single = await patchItem(board, { x: 360, data: { childCanvasId, title: 'Revised delivery schedule' } });
+  const single = await patchItem(board, {
+    x: 360,
+    color: 'green',
+    data: { childCanvasId, title: 'Revised delivery schedule', icon: 'clock' },
+  });
   assert.equal(single.status, 200);
-  assert.deepEqual((await single.json()).data.childCanvasId, childCanvasId);
+  assert.deepEqual((await single.json()).data, { childCanvasId });
   const child = await fetch(`${base}/api/canvas/${board.data.childCanvasId}`);
-  assert.equal((await child.json()).canvas.title, 'Revised delivery schedule');
+  const { canvas } = await child.json();
+  assert.equal(canvas.title, 'Revised delivery schedule');
+  assert.equal(canvas.icon, 'clock');
+  assert.equal(canvas.color, 'green');
 
   const bulk = await write('PATCH', '/api/items', { updates: [{ id: board.id, x: 400, data: { childCanvasId } }] });
   assert.equal(bulk.status, 200);
   const saved = await readCard(board);
   assert.equal(saved.x, 400);
   assert.deepEqual(saved.data.childCanvasId, childCanvasId);
+});
+
+test('board metadata edits require a live saved child', async () => {
+  const project = await postItem('board', { title: 'Lighting project' });
+  const board = await postItem('board', { title: 'Fixture locations' }, project.data.childCanvasId);
+  const row = stmt.getItem.get(board.id);
+  for (const childCanvasId of [{}, id('c_')]) {
+    const broken = { ...row, data: JSON.stringify({ childCanvasId }) };
+    stmt.updateItem.run(broken);
+
+    for (const edit of [
+      { data: { title: 'Updated locations' } },
+      { data: { icon: 'lightbulb' } },
+      { color: 'green' },
+    ]) {
+      const response = await patchItem(board, { x: 360, ...edit });
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { error: 'bad childCanvasId' });
+      assert.deepEqual(stmt.getItem.get(board.id), broken);
+    }
+
+    const move = await patchItem(board, { x: 360 });
+    assert.equal(move.status, 200);
+    const saved = await move.json();
+    assert.equal(saved.x, 360);
+    assert.deepEqual(saved.data, { childCanvasId });
+  }
 });
 
 // #239: export must tolerate old data with a board listed under two paths.
@@ -123,7 +175,11 @@ test('Markdown export includes a shared board and its contents once', async () =
     ...stmt.getItem.get(shared.id),
     id: id('i_'),
     canvasId: quotes.data.childCanvasId,
-    data: JSON.stringify({ childCanvasId: [shared.data.childCanvasId] }),
+  });
+  const legacy = await postItem('board', { title: 'Supplier contacts' }, quotes.data.childCanvasId);
+  stmt.updateItem.run({
+    ...stmt.getItem.get(legacy.id),
+    data: JSON.stringify({ childCanvasId: [legacy.data.childCanvasId] }),
   });
   const retired = await postItem('board', { title: 'Retired estimates' }, quotes.data.childCanvasId);
   stmt.updateItem.run({ ...stmt.getItem.get(retired.id), data: JSON.stringify({ childCanvasId: {} }) });
@@ -136,6 +192,7 @@ test('Markdown export includes a shared board and its contents once', async () =
     '# Measurements',
     '# Plans',
     '# Quotes',
+    '# Supplier contacts',
   ]);
   assert.equal(lines.filter(line => line.includes('Kitchen doorway is 32 inches wide')).length, 1);
 });
