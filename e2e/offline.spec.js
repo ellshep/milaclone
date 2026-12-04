@@ -76,13 +76,44 @@ test('a rejected note edit still shows a rejection toast, not the banner', async
   await expect(banner(page)).toBeHidden();
 });
 
-test.describe('Focus on a narrow phone', () => {
-  test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
+test('announces a failed Search read inside the active dialog', async ({ page, context }) => {
+  await page.goto('/');
+  await page.route('**/api/search?*', route => route.abort('internetdisconnected'));
+  await page.getByRole('button', { name: 'Search', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Search' });
+  const input = dialog.getByRole('searchbox');
+  await input.fill('library');
+  await input.press('Enter');
+  await expect(dialog.getByRole('status')).toContainText('Offline');
+  await expect(banner(page)).toHaveCount(1);
 
-  test('keeps Refresh clear of the banner and its top inset', async ({ page, context }) => {
-    const topInset = 47;
+  const cdp = await context.newCDPSession(page);
+  const liveStatuses = async () => {
+    const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+    return nodes.filter(
+      node =>
+        !node.ignored &&
+        node.role?.value === 'status' &&
+        node.properties?.some(p => p.name === 'live' && p.value.value === 'polite')
+    );
+  };
+  expect(await liveStatuses()).toHaveLength(1);
+  await dialog.evaluate(el => el.close());
+  await expect(dialog).toBeHidden();
+  await expect(banner(page)).toContainText('Offline');
+  expect(await liveStatuses()).toHaveLength(1);
+});
+
+test.describe('Offline banner on a narrow phone', () => {
+  test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
+  const topInset = 47;
+
+  test.beforeEach(async ({ page, context }) => {
     const cdp = await context.newCDPSession(page);
     await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: topInset, left: 0, right: 0, bottom: 0 } });
+  });
+
+  test('keeps Focus Refresh clear of the wrapped banner on a failed read', async ({ page }) => {
     const path = '**/api/focus?limit=all';
     await page.route(path, route => route.fulfill({ status: 503, json: { error: 'Service unavailable' } }));
     await page.goto('/focus');
@@ -95,13 +126,61 @@ test.describe('Focus on a narrow phone', () => {
       return { textTop: text.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom };
     });
     expect(textTop).toBeGreaterThan(topInset);
-    const controls = page.getByRole('navigation', { name: 'Focus page' });
-    await expect(controls).toHaveCSS('opacity', '1');
-    expect((await controls.boundingBox()).y).toBeGreaterThanOrEqual(bottom);
+    const refresh = page.getByRole('button', { name: 'Refresh' });
+    await expect(refresh).toHaveCSS('opacity', '1');
+    expect((await refresh.boundingBox()).y).toBeGreaterThanOrEqual(bottom);
+    await expect(page.getByRole('navigation', { name: 'Focus page' })).toHaveCSS('opacity', '0');
 
     await page.unroute(path);
-    await page.getByRole('button', { name: 'Refresh' }).tap();
+    await refresh.tap();
     await expect(banner(page)).toBeHidden();
     await expect(page.locator('#empty')).not.toContainText('Use refresh to try again.');
+  });
+
+  test('keeps the Focus List title clear without moving it during an outage', async ({ page, context }) => {
+    const title = 'Pick up all the library books and return the ones we already finished reading';
+    const tasks = [{ id: 'task-1', text: title, listTitle: 'Library', tier: 'queue' }];
+    await page.route('**/api/focus?limit=all', route => route.fulfill({ json: { tasks } }));
+    await page.goto('/focus#list');
+    const task = page.getByText(title, { exact: true });
+    await expect(task).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const before = await task.boundingBox();
+
+    await context.setOffline(true);
+    await expect(banner(page)).toBeVisible();
+    const refresh = page.getByRole('button', { name: 'Refresh' });
+    await expect(refresh).toHaveCSS('opacity', '1');
+    const controls = page.getByRole('navigation', { name: 'Focus page' });
+    await expect(controls).toHaveCSS('opacity', '0');
+    await refresh.focus();
+    await expect(controls).toHaveCSS('opacity', '1');
+    const { y, height } = await refresh.boundingBox();
+    expect(y + height).toBeLessThan(before.y);
+    expect(await task.boundingBox()).toEqual(before);
+  });
+
+  test('keeps the Quick notes banner text below a nonzero top inset', async ({ page, context }) => {
+    await page.goto('/');
+    await page.locator('#mNotes').tap();
+    const notes = page.locator('#quicknotes');
+    await expect(notes).toBeVisible();
+    const before = await notes.boundingBox();
+
+    await context.setOffline(true);
+    await expect(banner(page)).toBeVisible();
+    const placement = await banner(page).evaluate(el => {
+      const insetProbe = document.createElement('div');
+      insetProbe.style.height = 'env(safe-area-inset-top)';
+      document.body.append(insetProbe);
+      const inset = insetProbe.getBoundingClientRect().height;
+      insetProbe.remove();
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return { inset, textTop: text.getBoundingClientRect().top };
+    });
+    expect(placement.inset).toBe(topInset);
+    expect(placement.textTop).toBeGreaterThan(topInset);
+    expect(await notes.boundingBox()).toEqual(before);
   });
 });

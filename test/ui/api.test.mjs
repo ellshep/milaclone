@@ -54,6 +54,37 @@ const calls = {
   remove: () => api.remove('i_1'),
 };
 const toastText = () => document.getElementById('toast').textContent;
+const bannerText = () => document.getElementById('offline-banner').textContent;
+const upload = () => api.upload(new File(['test'], 'test.txt'));
+
+it.each([
+  ['board write', calls.create],
+  ['upload', upload],
+])('a stale %s still returns its result without clearing the newer outage', async (_name, save) => {
+  let respond;
+  const fetch = vi.fn(() => new Promise(resolve => (respond = resolve)));
+  vi.stubGlobal('fetch', fetch);
+  const pending = save();
+  window.dispatchEvent(new Event('offline'));
+  respond(Response.json({ ok: true }));
+  await expect(pending).resolves.toEqual({ ok: true });
+  expect(bannerText()).toMatch(/^Offline/);
+
+  fetch.mockResolvedValueOnce(Response.json({ ok: true }));
+  await expect(save()).resolves.toEqual({ ok: true });
+  expect(bannerText()).toBe('');
+});
+
+it('an upload with an interrupted body rejects and leaves the existing banner visible', async () => {
+  window.dispatchEvent(new Event('offline'));
+  const error = new TypeError('Response body interrupted');
+  const body = new ReadableStream({ start: controller => controller.error(error) });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(body)).mockResolvedValueOnce(Response.json({})));
+  await expect(upload()).rejects.toBe(error);
+  expect(bannerText()).toMatch(/^Offline/);
+  await upload();
+  expect(bannerText()).toBe('');
+});
 
 describe.each(Object.keys(calls))('api.%s', name => {
   beforeEach(async () => {

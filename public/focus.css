@@ -68,8 +68,15 @@ button {
 main {
   min-height: 100vh;
   padding: clamp(40px, 9vh, 112px) clamp(16px, 9vw, 168px);
+  padding-top: max(clamp(40px, 9vh, 112px), calc(76px + env(safe-area-inset-top)));
   display: flex;
   flex-direction: column;
+}
+
+@media (max-width: 480px) {
+  main {
+    padding-top: max(clamp(40px, 9vh, 112px), calc(108px + env(safe-area-inset-top)));
+  }
 }
 
 body[data-mode='three'] main {
@@ -93,25 +100,33 @@ ol {
   position: static;
 }
 
-.controls {
+.focus-actions {
   width: fit-content;
-  margin: 18px calc(22px + env(safe-area-inset-right)) 0 auto;
+  margin: 6px calc(22px + env(safe-area-inset-right)) 0 auto;
+  pointer-events: auto;
+}
+
+.focus-actions,
+.controls {
   display: flex;
   align-items: center;
   gap: 18px;
-  opacity: 0;
-  pointer-events: auto;
-  transition: opacity 0.2s;
   font-size: 0.95rem;
 }
 
-#offline-banner:empty + .controls {
+.controls,
+#refresh {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+#offline-banner:empty + .focus-actions {
   margin-top: calc(18px + env(safe-area-inset-top));
 }
 
-body:hover .controls,
-.controls:focus-within,
-#offline-banner:not(:empty) + .controls {
+body:hover :is(.controls, #refresh),
+.focus-actions:focus-within :is(.controls, #refresh),
+#offline-banner:not(:empty) + .focus-actions #refresh {
   opacity: 1;
 }
 

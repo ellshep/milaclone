@@ -1,7 +1,7 @@
 'use strict';
 
 import { toast } from './util.js';
-import { read, setOffline, setOnline } from './connection.js';
+import { connectionEpoch, readJSON, setOffline, setOnline } from './connection.js';
 
 const json = (method, body) => ({
   method,
@@ -15,11 +15,12 @@ const json = (method, body) => ({
 // rejected it (any other 4xx, e.g. the card was deleted elsewhere).
 const RETRYABLE = new Set([408, 429]);
 async function write(url, init) {
+  const epoch = connectionEpoch();
   try {
     const r = await fetch(url, init);
     if (r.ok) {
       const result = await r.json();
-      setOnline();
+      setOnline(epoch);
       return result;
     }
     if (r.status < 500 && !RETRYABLE.has(r.status)) {
@@ -30,16 +31,6 @@ async function write(url, init) {
     /* unreachable or invalid response: reported below */
   }
   setOffline();
-  return null;
-}
-
-// Automatic retries for a failed save (n = how many times it has failed): 2 s,
-// doubling up to 60 s, six tries, about two minutes. After that it stops: the
-// edit stays queued and goes out with the next edit, when the browser comes
-// back online, or when the tab is shown again. Returns the delay, or null.
-const MAX_RETRIES = 6;
-export function retryDelay(n) {
-  if (n <= MAX_RETRIES) return Math.min(60000, 1000 * 2 ** n);
   return null;
 }
 
@@ -67,24 +58,24 @@ function normalizeReadTasks(data) {
 
 // Thin wrappers over the JSON endpoints exposed by the Node backend.
 export const api = {
-  async root() {
-    return (await read('/api/root')).json();
+  root() {
+    return readJSON('/api/root');
   },
   async canvas(id) {
-    const view = await (await read('/api/canvas/' + id)).json();
+    const view = await readJSON('/api/canvas/' + id);
     for (const item of view.items || []) if (item.type === 'todo') normalizeReadTasks(item.data);
     return view;
   },
   // Never throws: a failed search just shows no results.
   async search(q) {
     try {
-      return (await (await read('/api/search?q=' + encodeURIComponent(q))).json()).results || [];
+      return (await readJSON('/api/search?q=' + encodeURIComponent(q))).results || [];
     } catch {
       return [];
     }
   },
   async todos() {
-    const view = await (await read('/api/todos')).json();
+    const view = await readJSON('/api/todos');
     for (const list of view.lists || []) normalizeReadTasks(list);
     return view;
   },
@@ -126,8 +117,7 @@ export const api = {
   // null when the server can't be reached or errors.
   async trash() {
     try {
-      const r = await read('/api/trash');
-      return r.ok ? await r.json() : null;
+      return await readJSON('/api/trash', { requireOk: true });
     } catch {
       return null;
     }
@@ -138,8 +128,10 @@ export const api = {
   async upload(file) {
     const fd = new FormData();
     fd.append('file', file);
+    const epoch = connectionEpoch();
     const r = await fetch('/api/upload', { method: 'POST', body: fd });
-    if (r.ok) setOnline();
-    return r.json();
+    const result = await r.json();
+    if (r.ok) setOnline(epoch);
+    return result;
   },
 };

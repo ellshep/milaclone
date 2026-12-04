@@ -49,11 +49,10 @@ export function adoptTaskMetadata(tasks, saved) {
   return true;
 }
 
-// Six tries, 2 s doubling to 60 s (about two minutes), then stop. The app
-// passes api.js retryDelay, which is the same and also tells the user.
-const defaultRetryDelay = n => (n <= 6 ? Math.min(60000, 1000 * 2 ** n) : null);
+// Six tries, 2 s doubling to 60 s (about two minutes), then stop.
+const retryDelay = n => (n <= 6 ? Math.min(60000, 1000 * 2 ** n) : null);
 
-export function createSaveQueue({ send, delay, current, onSaved = () => {}, retryDelay = defaultRetryDelay }) {
+export function createSaveQueue({ send, delay, current, onSaved = () => {} }) {
   const pending = new Map(); // id -> fields waiting to go out
   const timers = new Map();
   const retries = new Map();

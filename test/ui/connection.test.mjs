@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { isOffline, read, setOffline, setOnline } from '../../public/js/connection.js';
+import { isOffline, readJSON, setOffline, setOnline } from '../../public/js/connection.js';
 
 const status = () => document.querySelector('#offline-banner');
 
@@ -39,7 +39,7 @@ it('shows one banner, leaves it alone on repeated offline calls and clears it on
 it('shows the banner if the board read throws', async () => {
   const error = new TypeError('Failed to fetch');
   vi.spyOn(globalThis, 'fetch').mockRejectedValue(error);
-  await expect(read('/api/root')).rejects.toBe(error);
+  await expect(readJSON('/api/root')).rejects.toBe(error);
   expect(isOffline()).toBe(true);
 });
 
@@ -68,7 +68,48 @@ it('checks on online and visible events during an outage but only clears after a
   await Promise.resolve();
   expect(isOffline()).toBe(true);
   changeVisibility();
-  await Promise.resolve();
-  expect(isOffline()).toBe(false);
+  await vi.waitFor(() => expect(isOffline()).toBe(false));
   expect(requests.mock.calls).toEqual(Array.from({ length: 3 }, () => ['/api/health?check', { cache: 'no-store' }]));
+});
+
+it.each([false, true])('a truncated read reports the outage whether already offline is %s', async alreadyOffline => {
+  if (alreadyOffline) setOffline();
+  let stream;
+  const body = new ReadableStream({ start: controller => (stream = controller) });
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(body));
+  const pending = readJSON('/api/root');
+  await Promise.resolve();
+  expect(Boolean(status().textContent)).toBe(alreadyOffline);
+
+  const error = new TypeError('Response body interrupted');
+  stream.error(error);
+  await expect(pending).rejects.toBe(error);
+  expect(status().textContent).toMatch(/^Offline/);
+
+  fetch.mockResolvedValueOnce(Response.json({ rootCanvasId: 'home' }));
+  await expect(readJSON('/api/root')).resolves.toEqual({ rootCanvasId: 'home' });
+  expect(status().textContent).toBe('');
+});
+
+it('keeps the banner when a health check and a read complete after a second offline event', async () => {
+  let finishProbe, finishRead;
+  const probe = new Promise(resolve => (finishProbe = resolve));
+  const read = new Promise(resolve => (finishRead = resolve));
+  const ok = Response.json({ ok: true });
+  const parsed = vi.spyOn(ok, 'json');
+  const fetch = vi.spyOn(globalThis, 'fetch').mockReturnValueOnce(probe).mockReturnValueOnce(read);
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('online'));
+  const pending = readJSON('/api/root');
+  window.dispatchEvent(new Event('offline'));
+
+  finishProbe(ok);
+  finishRead(Response.json({ rootCanvasId: 'home' }));
+  await expect(pending).resolves.toEqual({ rootCanvasId: 'home' });
+  expect(parsed).toHaveBeenCalledOnce();
+  expect(status().textContent).toMatch(/^Offline/);
+
+  fetch.mockResolvedValueOnce(Response.json({ ok: true }));
+  window.dispatchEvent(new Event('online'));
+  await vi.waitFor(() => expect(status().textContent).toBe(''));
 });

@@ -15,7 +15,7 @@
 // and the digest never disagree. No polling: it refetches when the window
 // becomes visible again and from the refresh control.
 
-import { read, setOnline } from './connection.js';
+import { connectionEpoch, readJSON, setOnline } from './connection.js';
 import { dueLabel, isFixed, placementAfterDrop } from './focusorder.js';
 
 const HOLD_MS = 900; // the ring's charge; focus.css reads it as --hold
@@ -55,9 +55,9 @@ function showMessage(text) {
 async function load() {
   if (holds.size || saving) return;
   try {
-    const r = await read('/api/focus?limit=all');
-    if (!r.ok) throw new Error(String(r.status));
-    tasks = (await r.json()).tasks;
+    const view = await readJSON('/api/focus?limit=all', { requireOk: true });
+    if (!view) throw new Error('Focus is unavailable');
+    tasks = view.tasks;
   } catch {
     tasks = [];
     render();
@@ -189,9 +189,10 @@ async function finish(li) {
   saving++;
   const cheer = pause(CHEER_MS);
   let ok = false;
+  const epoch = connectionEpoch();
   try {
     ok = (await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' })).ok;
-    if (ok) setOnline();
+    if (ok) setOnline(epoch);
   } catch {
     ok = false;
   }
@@ -243,6 +244,7 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
+  const epoch = connectionEpoch();
   try {
     const r = await fetch('/api/focus/order', {
       method: 'PUT',
@@ -251,7 +253,7 @@ async function saveOrder(ids) {
     });
     if (!r.ok) throw new Error(String(r.status));
     tasks = (await r.json()).tasks;
-    setOnline();
+    setOnline(epoch);
     render();
   } catch {
     await load();
