@@ -258,7 +258,7 @@ router.put(
           : card.id !== inbox
             ? 'it left the Inbox before the move'
             : by && by !== 'ranker'
-              ? `it was moved back by ${by}`
+              ? `it was moved back by ${typeof by === 'object' ? JSON.stringify(by) : by}`
               : card === dest
                 ? 'it is in that list already'
                 : null;
