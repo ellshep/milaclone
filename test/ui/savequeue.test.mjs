@@ -41,10 +41,9 @@ it('adopts only server status metadata in place if the displayed tasks agree', (
   expect(task).toEqual(saved);
 });
 
-it('#124 adopts move metadata in place without replacing displayed tasks', () => {
+it('#124 adopts move metadata in place even when a cached task has the old fields', () => {
   const milk = { id: 'milk', text: 'Buy milk', status: 'done' };
   const parcel = { id: 'parcel', text: 'Post the parcel', status: 'open' };
-  const tasks = [milk, parcel];
   const move = {
     from: 'i_inbox',
     at: Date.parse('2026-11-20T09:30:00Z'),
@@ -55,11 +54,12 @@ it('#124 adopts move metadata in place without replacing displayed tasks', () =>
     { ...milk, moved: null },
     { ...parcel, moved: move },
   ];
+  Object.assign(parcel, { movedFrom: move.from, movedAt: move.at, movedBy: move.by, moveReason: move.reason });
+  const tasks = [milk, parcel];
   expect(adoptTaskMetadata(tasks, saved)).toBe(true);
   expect(tasks[0]).toBe(milk);
   expect(tasks[1]).toBe(parcel);
-  expect(milk.moved).toBeNull();
-  expect(parcel.moved).toEqual(move);
+  expect(tasks).toEqual(saved);
 });
 
 describe('save queue', () => {
