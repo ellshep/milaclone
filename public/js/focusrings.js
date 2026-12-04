@@ -19,15 +19,20 @@ export function renderFocusRings(threeEl, tasks, { buildTask, meta, isHeld, clea
     clearHold(li);
     li.remove();
   }
+  const held = [...threeEl.children].filter(isHeld);
+  let heldIndex = 0;
+  let deferred = false;
+  for (const [i, li] of next.entries()) {
+    if (!isHeld(li)) continue;
+    const retained = held[heldIndex++];
+    deferred ||= li !== retained;
+    next[i] = retained;
+  }
   // Do not detach a retained ring: that would release pointer capture.
   for (let i = next.length - 1, anchor = null; i >= 0; i--) {
     const li = next[i];
-    if (li.parentNode !== threeEl || li.nextSibling !== anchor) {
-      if (!isHeld(li) || (anchor && !(li.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING))) {
-        clearHold(li);
-        threeEl.insertBefore(li, anchor);
-      }
-    }
+    if (!isHeld(li) && (li.parentNode !== threeEl || li.nextSibling !== anchor)) threeEl.insertBefore(li, anchor);
     anchor = li;
   }
+  return deferred;
 }

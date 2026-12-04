@@ -54,30 +54,30 @@ test('an interrupted committed Focus order keeps the list when its fallback fail
   const refresh = await refreshing.promise;
 
   await recovery.fulfill(unavailable);
-  const rejection = page.getByText("Couldn't save the new order. Try again.");
+  const warning = page.getByText("Couldn't refresh the saved order. Use Refresh to try again.", { exact: true });
   const titles = page.locator('#list .row-title');
-  await expect(rejection).toBeVisible();
+  await expect(warning).toBeVisible();
   await expect(titles).toHaveText([books.text, rent.text]);
 
   await refresh.fulfill({ ...unavailable, headers: refreshHandled.headers });
   await refreshHandled.handled;
-  await expect(rejection).toBeVisible();
+  await expect(warning).toBeVisible();
   await expect(titles).toHaveText([books.text, rent.text]);
 
   await page.getByRole('link', { name: 'Three' }).click();
   await expect(page.getByRole('list', { name: 'Focus three' })).toBeVisible();
-  await expect(rejection).toBeVisible();
+  await expect(warning).toBeVisible();
   await page.getByRole('link', { name: 'List' }).click();
   await expect(page.getByRole('list', { name: 'Every ranked task' })).toBeVisible();
   await expect(titles).toHaveText([books.text, rent.text]);
-  await expect(rejection).toBeVisible();
+  await expect(warning).toBeVisible();
 
   const committed = [rent, { ...books, tier: 'queue' }];
   await page.route(focusRead, route => route.fulfill({ json: { tasks: committed } }), { times: 1 });
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(titles).toHaveText([rent.text, books.text]);
   await expect(reset).toBeHidden();
-  await expect(rejection).toBeHidden();
+  await expect(warning).toBeHidden();
 });
 
 test('Focus does not report a failed order whose snapshot Refresh already accepted', async ({ page }) => {
@@ -177,15 +177,15 @@ for (const outcome of ['a fresh recovery read', 'a usable PUT after a 503', 'a f
     await replacement.handled;
     const titles = page.locator('#list .row-title');
     await expect(titles).toHaveText((readSucceeds ? laterClientOrder : initial).map(task => task.text));
-    const warning = page.getByText("Couldn't save the new order. Try again.");
-    await expect(warning).toBeHidden();
+    const warning = page.getByText("Couldn't refresh the saved order. Use Refresh to try again.", { exact: true });
+    await expect(page.locator('#empty')).toBeHidden();
 
     reorderBody.release();
     await reorderBody.settled;
     const displayed = readSucceeds ? laterClientOrder : bodyFails ? initial : committed;
     await expect(titles).toHaveText(displayed.map(task => task.text));
     if (bodyFails) await expect(warning).toBeVisible();
-    else await expect(warning).toBeHidden();
+    else await expect(page.locator('#empty')).toBeHidden();
     expect(reads).toBe(2);
   });
 }
@@ -225,6 +225,7 @@ test('Focus keeps a rejected reorder visible across mode changes during Reset re
   const titles = page.locator('#list .row-title');
   await expect(titles).toHaveText([books.text, rent.text]);
   await expect(warning).toBeVisible();
+  await expect(page.getByText("Couldn't refresh the saved order. Use Refresh to try again.")).toBeVisible();
 
   await page.route(focusRead, route => route.fulfill({ json: committed }), { times: 1 });
   await page.getByRole('button', { name: 'Refresh' }).click();

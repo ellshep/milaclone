@@ -28,6 +28,49 @@ test('Focus keeps a retained Done ring held as a completed task fades out', asyn
   await page.keyboard.up('Space');
 });
 
+test('Focus defers swapping two captured Done rings until their holds end', async ({ page }) => {
+  const tasks = [books, rent, milk];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus');
+  const titles = page.locator('#three .title');
+  await expect(titles).toHaveText(tasks.map(task => task.text));
+
+  const refreshing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const refresh = await refreshing.promise;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const touchPoints = [];
+  for (const [id, task] of [books, rent].entries()) {
+    const { x, y, width, height } = await page
+      .getByRole('button', { name: `Hold to finish: ${task.text}` })
+      .boundingBox();
+    touchPoints.push({ id, x: x + width / 2, y: y + height / 2 });
+  }
+  const doneRequests = [];
+  await page.route('**/api/focus/*/done', route => {
+    doneRequests.push(route.request().url());
+    return route.fulfill(unavailable);
+  });
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
+  const heldTitles = page.locator('#three .holding .title');
+  await expect(heldTitles).toHaveText([books.text, rent.text]);
+
+  const renamed = { ...milk, text: 'Pick up milk' };
+  await refresh.fulfill({ json: { tasks: [rent, books, renamed] } });
+  await expect(titles).toHaveText([books.text, rent.text, renamed.text]);
+  await expect(heldTitles).toHaveText([books.text, rent.text]);
+
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(titles).toHaveText([rent.text, books.text, renamed.text]);
+  await expect(heldTitles).toHaveCount(0);
+  await page.clock.runFor(1000);
+  expect(doneRequests).toEqual([]);
+});
+
 test('Focus warns that the displayed order is stale after an overlapping save cannot be reread', async ({ page }) => {
   const resetOrder = [milk, rent, { ...books, tier: 'queue' }];
   let tasks = [books, milk, rent];
