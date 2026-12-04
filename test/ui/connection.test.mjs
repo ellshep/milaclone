@@ -44,6 +44,24 @@ it('shows the banner if the board read throws', async () => {
   expect(isOffline()).toBe(true);
 });
 
+it.each([200, 408])('an unmarked HTTP %i read keeps the banner while the browser is offline', async code => {
+  const browserOnline = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+  window.dispatchEvent(new Event('offline'));
+  const path = code === 200 ? '/api/root' : '/api/focus?limit=all';
+  const data = code === 200 ? { rootCanvasId: 'home' } : { error: 'Request timeout' };
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(data, { status: code }));
+  const read = () => readJSON(path, { requireOk: code !== 200 });
+  const expected = code === 200 ? data : null;
+
+  await expect(read()).resolves.toEqual(expected);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(status().textContent).toMatch(/^Offline/);
+
+  browserOnline.mockReturnValue(true);
+  await expect(read()).resolves.toEqual(expected);
+  await vi.waitFor(() => expect(status().textContent).toBe(''));
+});
+
 it('keeps the banner when an older board response finishes after a newer board request fails', async () => {
   let stream;
   const body = new ReadableStream({ start: controller => (stream = controller) });

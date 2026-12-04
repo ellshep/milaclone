@@ -135,6 +135,17 @@ describe('openCanvas', () => {
     expect(location.hash).toBe('#c_Mdw_eBugqEbl');
   });
 
+  it('opens another board even when the current board was reloaded meanwhile', async () => {
+    await openCanvas(HOME.canvas.id, { replace: true });
+    const slow = (held[RECIPES.canvas.id] = Promise.withResolvers());
+    const opening = openCanvas(RECIPES.canvas.id);
+    await reloadView();
+    slow.resolve();
+    await opening;
+    expect(crumbs()).toEqual(['Home', 'Recipes']);
+    expect(location.hash).toBe('#' + RECIPES.canvas.id);
+  });
+
   it('falls back to Home for a board that is gone', async () => {
     await openCanvas('c_trashedBoard1');
     expect(state.view.canvas.title).toBe('Home');
@@ -190,6 +201,35 @@ describe('reloadView', () => {
     expect(state.view.items).toEqual([]);
     expect(isOffline()).toBe(false);
   });
+});
+
+it.each([
+  ['reopen', 'reload', true],
+  ['reopen', 'reload', false],
+  ['reload', 'reopen', true],
+  ['reload', 'reopen', false],
+])('handles a late cached %s after a newer %s (success: %s)', async (first, second, newerSucceeds) => {
+  await openCanvas(HOME.canvas.id, { replace: true });
+  const read = { reopen: () => openCanvas(HOME.canvas.id), reload: reloadView };
+  let stream;
+  const body = new ReadableStream({ start: controller => (stream = controller) });
+  const cached = new Response(body, { headers: { 'X-Mila-Cache': 'hit' } });
+  const reading = vi.spyOn(cached, 'json');
+  fetch.mockResolvedValueOnce(cached);
+  const older = read[first]();
+  await vi.waitFor(() => expect(reading).toHaveBeenCalledOnce());
+
+  fetch.mockResolvedValueOnce(
+    newerSucceeds ? Response.json(HOME) : Response.json({ error: 'Unavailable' }, { status: 503 })
+  );
+  await read[second]();
+  expect(state.view.items).toEqual(HOME.items);
+
+  stream.enqueue(new TextEncoder().encode(JSON.stringify({ ...HOME, items: [] })));
+  stream.close();
+  await older;
+  expect(state.view.items).toEqual(newerSucceeds ? HOME.items : []);
+  expect(isOffline()).toBe(!newerSucceeds);
 });
 
 describe('initNav', () => {

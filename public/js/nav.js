@@ -21,26 +21,38 @@ import { acceptCachedRead } from './connection.js';
 // A later call wins: fast Back presses can overlap, and a stale fetch finishing
 // last must not push its board back over the newer one.
 let navSeq = 0;
-let reloadSeq = 0;
-let appliedReloadSeq = 0;
+let requestSeq = 0;
+let appliedSeq = 0;
 let navTarget = null; // the board being opened, which may not be state.view yet
+
+function applySnapshot(id, seq, view) {
+  if (id === state.view.canvas?.id && seq < appliedSeq) return false;
+  appliedSeq = seq;
+  state.view = view;
+  acceptCachedRead(view);
+  return true;
+}
+
 export async function openCanvas(id, { replace = false } = {}) {
-  const seq = ++navSeq;
+  const seq = ++requestSeq;
+  if (id !== state.view.canvas?.id || id !== navTarget) navSeq = seq;
+  const nav = navSeq;
   navTarget = id;
   const hashAtStart = location.hash;
   const view = await api.canvas(id, { deferCache: true });
-  if (seq !== navSeq) return;
+  if (nav !== navSeq) return;
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
   if (location.hash !== hashAtStart && location.hash.slice(1) !== id) return;
   const prevId = state.view.canvas?.id;
-  state.view = view;
-  if (state.view.error) {
+  if (view.error) {
+    if (prevId === id) return;
+    state.view = view;
     if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
     toast('Board not found');
     return;
   }
-  acceptCachedRead(view);
+  if (!applySnapshot(id, seq, view)) return;
   if (prevId !== id) resetFilter(); // a filter belongs to its board
   state.cam = loadCam(id);
   selectIds([]);
@@ -61,13 +73,10 @@ export async function reloadView() {
   const id = state.view.canvas.id;
   const nav = navSeq;
   const hash = location.hash;
-  const seq = ++reloadSeq;
-  const v = await api.canvas(id, { deferCache: true });
-  if (v.error || seq < appliedReloadSeq || nav !== navSeq || hash !== location.hash || state.view.canvas?.id !== id)
-    return;
-  appliedReloadSeq = seq;
-  acceptCachedRead(v);
-  state.view = v;
+  const seq = ++requestSeq;
+  const view = await api.canvas(id, { deferCache: true });
+  if (view.error || nav !== navSeq || hash !== location.hash || state.view.canvas?.id !== id) return;
+  if (!applySnapshot(id, seq, view)) return;
   render();
   updateSelectionChrome();
 }
