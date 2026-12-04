@@ -36,6 +36,8 @@ const queueEl = $('#queue');
 
 let tasks = [];
 let loadFailed = false;
+let listRequest = 0;
+let lastListSuccess = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 
@@ -53,18 +55,27 @@ function showMessage(text) {
   emptyEl.hidden = !text;
 }
 
+function showList(view, request) {
+  if (request < lastListSuccess) return;
+  lastListSuccess = request;
+  tasks = view.tasks;
+  loadFailed = false;
+  render();
+}
+
 async function load() {
   if (holds.size || saving) return;
+  const request = ++listRequest;
   try {
     const view = await readJSON('/api/focus?limit=all', { requireOk: true });
     if (!view) throw new Error('Focus is unavailable');
-    tasks = view.tasks;
-    loadFailed = false;
+    showList(view, request);
   } catch {
+    if (request < lastListSuccess) return;
     tasks = [];
     loadFailed = true;
+    render();
   }
-  render();
 }
 
 function render() {
@@ -246,6 +257,7 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
+  const request = ++listRequest;
   const epoch = connectionEpoch();
   try {
     const r = await fetch('/api/focus/order', {
@@ -254,10 +266,9 @@ async function saveOrder(ids) {
       body: JSON.stringify({ ids }),
     });
     if (!r.ok) throw new Error(String(r.status));
-    tasks = (await r.json()).tasks;
-    loadFailed = false;
+    const view = await r.json();
     setOnline(epoch);
-    render();
+    showList(view, request);
   } catch {
     await load();
     showMessage("Couldn't save the new order. Try again.");

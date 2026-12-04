@@ -137,6 +137,44 @@ test('a Focus order response replaces the failed-load prompt with its task list'
   await expect(page.locator('#empty')).toBeHidden();
 });
 
+test('an older failed Focus refresh does not replace a newer order result', async ({ page }) => {
+  const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
+  const path = '**/api/focus?limit=all';
+  await page.route(path, route => route.fulfill({ json: { tasks: [task] } }));
+  await page.route('**/api/focus/order', route => route.fulfill({ json: { tasks: [{ ...task, tier: 'queue' }] } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset' });
+  await expect(reset).toBeVisible();
+
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route(path, async route => {
+    started.resolve();
+    await release.promise;
+    await route.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+  });
+  // Observe the next browser frame after the failed response reaches the page.
+  const failedFrame = page.waitForEvent('console', { predicate: message => message.text() === 'Focus 503 received' });
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (args[0] === '/api/focus?limit=all' && response.status === 503) {
+        requestAnimationFrame(() => console.info('Focus 503 received'));
+      }
+      return response;
+    };
+  });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await started.promise;
+  await reset.click();
+  await expect(reset).toBeHidden();
+  release.resolve();
+  await failedFrame;
+  await expect(page.getByText(task.text, { exact: true })).toBeVisible();
+  await expect(page.locator('#empty')).toBeHidden();
+});
+
 test.describe('Offline banner on a narrow phone', () => {
   test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
   const topInset = 47;
