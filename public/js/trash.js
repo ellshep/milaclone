@@ -55,7 +55,7 @@ let loadSeq = 0;
 let appliedLoadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const r = await api.trash({ deferCache: true });
+  const r = await api.trash();
   if (seq < appliedLoadSeq || !el('trashDialog').open) return;
   if (!Array.isArray(r?.items)) {
     if (seq === loadSeq) toast('Could not load the trash — check your connection');

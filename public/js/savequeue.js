@@ -22,8 +22,7 @@
 // closes the surface acts only after its last save has landed.
 //
 // The server is reached through `send(id, body, keepalive)`, which resolves to
-// the saved item, `null` (failed, worth retrying) or `false` (rejected): the
-// app passes `api.patch`, tests pass an in-memory stand-in.
+// the saved item, `null` (failed, worth retrying) or `false` (rejected).
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const statusMetadata = ['statusAt', 'statusReason'];

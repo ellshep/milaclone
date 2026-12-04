@@ -76,8 +76,8 @@ export const api = {
       return [];
     }
   },
-  async todos(options) {
-    const view = await readJSON('/api/todos', { ...options, requireOk: true });
+  async todos() {
+    const view = await readJSON('/api/todos', { requireOk: true, deferCache: true });
     if (!Array.isArray(view?.lists)) return null;
     for (const list of view.lists) normalizeReadTasks(list);
     return view;
@@ -119,9 +119,9 @@ export const api = {
     return write('/api/items/move', json('POST', body));
   },
   // null when the server can't be reached or errors.
-  async trash(options) {
+  async trash() {
     try {
-      return await readJSON('/api/trash', { ...options, requireOk: true });
+      return await readJSON('/api/trash', { requireOk: true, deferCache: true });
     } catch {
       return null;
     }

@@ -130,7 +130,7 @@ let loadSeq = 0;
 let appliedLoadSeq = 0;
 async function load() {
   const seq = ++loadSeq;
-  const r = await api.todos({ deferCache: true }).catch(() => null);
+  const r = await api.todos().catch(() => null);
   if (seq < appliedLoadSeq || saves.pending()) return; // a local edit is still in flight — keep ours
   if (!r) {
     if (!qn.loaded && seq === loadSeq) toast('Could not load your lists');
@@ -275,7 +275,7 @@ function updateBadge(n = qn.lists.length) {
 
 async function refreshBadge() {
   if (qn.loaded) return updateBadge();
-  const r = await api.todos({ deferCache: true }).catch(() => null);
+  const r = await api.todos().catch(() => null);
   if (!r || qn.loaded || !el('phoneNotesBadge')) return;
   acceptCachedRead(r);
   updateBadge(r.lists.length);
