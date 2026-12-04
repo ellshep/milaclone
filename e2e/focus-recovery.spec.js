@@ -3,181 +3,16 @@
 // Focus list recovery when server responses arrive out of order.
 const { test, expect } = require('@playwright/test');
 
-const focusRead = '**/api/focus?limit=all';
-const orderWrite = '/api/focus/order';
-const books = { id: 'return-books', text: 'Return library books', listTitle: 'Library', tier: 'placed' };
-const rent = { id: 'pay-rent', text: 'Pay rent', listTitle: 'Home', tier: 'queue' };
-const milk = { id: 'buy-milk', text: 'Buy milk', listTitle: 'Home', tier: 'queue' };
-const unavailable = { status: 503, json: { error: 'Service unavailable' } };
-
-async function holdResponseBodies(page, paths, count = 1) {
-  const bodies = Array.from({ length: count }, () => ({
-    reading: Promise.withResolvers(),
-    release: Promise.withResolvers(),
-    settled: Promise.withResolvers(),
-  }));
-  await page.exposeFunction('holdFocusResponse', index => {
-    bodies[index].reading.resolve();
-    return bodies[index].release.promise;
-  });
-  await page.exposeFunction('focusBodySettled', index => bodies[index].settled.resolve());
-  await page.evaluate(
-    ({ paths, count }) => {
-      const fetch = window.fetch.bind(window);
-      let nextBody = 0;
-      window.fetch = async (url, init) => {
-        const response = await fetch(url, init);
-        if (paths.includes(url) && response.ok && nextBody < count) {
-          const json = response.json.bind(response);
-          response.json = async () => {
-            const index = nextBody++;
-            await window.holdFocusResponse(index);
-            try {
-              return await json();
-            } finally {
-              requestAnimationFrame(() => window.focusBodySettled(index));
-            }
-          };
-        }
-        return response;
-      };
-    },
-    { paths: [paths].flat(), count }
-  );
-  return bodies.map(({ reading, release, settled }) => ({
-    reading: reading.promise,
-    release: release.resolve,
-    settled: settled.promise,
-  }));
-}
-
-async function watchFocusRead(page) {
-  const handled = Promise.withResolvers();
-  await page.exposeFunction('focusReadHandled', handled.resolve);
-  await page.evaluate(() => {
-    const fetch = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const response = await fetch(...args);
-      if (response.headers.has('X-Test-Focus-Read')) requestAnimationFrame(() => window.focusReadHandled());
-      return response;
-    };
-  });
-  return { handled: handled.promise, headers: { 'X-Test-Focus-Read': 'handled' } };
-}
-
-test('a refresh started during an order response body keeps the committed list if it fails', async ({ page }) => {
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
-  await page.route('**' + orderWrite, route => route.fulfill({ json: { tasks: [rent, { ...books, tier: 'queue' }] } }));
-  await page.goto('/focus#list');
-  const reset = page.getByRole('button', { name: 'Reset order' });
-  await expect(reset).toBeVisible();
-  const [body] = await holdResponseBodies(page, orderWrite);
-  await reset.click();
-  await body.reading;
-
-  const refresh = Promise.withResolvers();
-  await page.route(focusRead, route => refresh.resolve(route));
-  await page.getByRole('button', { name: 'Refresh' }).click();
-  const read = await refresh.promise;
-  body.release();
-  await expect(reset).toBeHidden();
-  await read.fulfill({ status: 503, json: { error: 'Service unavailable' } });
-
-  await expect(page.locator('#offline-banner')).toBeVisible();
-  await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
-});
-
-test('an interrupted committed Focus order keeps the list when its fallback fails', async ({ page }) => {
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
-  await page.goto('/focus#list');
-  const reset = page.getByRole('button', { name: 'Reset order' });
-  await expect(reset).toBeVisible();
-
-  const fallback = Promise.withResolvers();
-  const refreshing = Promise.withResolvers();
-  const refreshHandled = await watchFocusRead(page);
-  await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
-  await page.route(focusRead, route => fallback.resolve(route), { times: 1 });
-  await reset.click();
-  const recovery = await fallback.promise;
-  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
-  await page.getByRole('button', { name: 'Refresh' }).click();
-  const refresh = await refreshing.promise;
-
-  await recovery.fulfill(unavailable);
-  const rejection = page.getByText("Couldn't save the new order. Try again.");
-  const titles = page.locator('#list .row-title');
-  await expect(rejection).toBeVisible();
-  await expect(titles).toHaveText([books.text, rent.text]);
-
-  await refresh.fulfill({ ...unavailable, headers: refreshHandled.headers });
-  await refreshHandled.handled;
-  await expect(rejection).toBeVisible();
-  await expect(titles).toHaveText([books.text, rent.text]);
-});
-
-test('Focus does not report a failed order whose snapshot Refresh already accepted', async ({ page }) => {
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
-  await page.goto('/focus#list');
-  const reset = page.getByRole('button', { name: 'Reset order' });
-  await expect(reset).toBeVisible();
-
-  const refreshReads = await page.evaluateHandle(() => {
-    const fetch = window.fetch.bind(window);
-    const reads = [];
-    window.fetch = (url, init) => {
-      if (url === '/api/focus?limit=all') reads.push(url);
-      return fetch(url, init);
-    };
-    return reads;
-  });
-  const [body] = await holdResponseBodies(page, orderWrite);
-  await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
-  await reset.click();
-  await body.reading;
-
-  const committed = [rent, { ...books, tier: 'queue' }];
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: committed } }));
-  await page.getByRole('button', { name: 'Refresh' }).click();
-  const titles = page.locator('#list .row-title');
-  await expect(titles).toHaveText([rent.text, books.text]);
-  await expect(reset).toBeHidden();
-
-  body.release();
-  await body.settled;
-  expect(await refreshReads.evaluate(reads => reads.length)).toBe(1);
-  await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
-});
-
-for (const via of ['the fallback', 'Refresh']) {
-  test(`Focus accepts a committed order with an unreadable body through ${via}`, async ({ page }) => {
-    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
-    await page.goto('/focus#list');
-    const reset = page.getByRole('button', { name: 'Reset order' });
-    await expect(reset).toBeVisible();
-    await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
-
-    const fallback = Promise.withResolvers();
-    const outcome = await watchFocusRead(page);
-    await page.route(focusRead, route => fallback.resolve(route), { times: 1 });
-    await reset.click();
-    const recovery = await fallback.promise;
-    const committed = { tasks: [rent, { ...books, tier: 'queue' }] };
-    const titles = page.locator('#list .row-title');
-    if (via === 'Refresh') {
-      await page.route(focusRead, route => route.fulfill({ json: committed }), { times: 1 });
-      await page.getByRole('button', { name: 'Refresh' }).click();
-      await expect(titles).toHaveText([rent.text, books.text]);
-      await recovery.fulfill({ ...unavailable, headers: outcome.headers });
-    } else {
-      await recovery.fulfill({ json: committed, headers: outcome.headers });
-    }
-    await outcome.handled;
-    await expect(titles).toHaveText([rent.text, books.text]);
-    await expect(reset).toBeHidden();
-    await expect(page.getByText("Couldn't save the new order. Try again.")).toBeHidden();
-  });
-}
+const {
+  focusRead,
+  orderWrite,
+  books,
+  rent,
+  milk,
+  unavailable,
+  holdResponseBodies,
+  watchFocusRead,
+} = require('./focus-response-fixtures');
 
 test('Focus rereads once overlapping order writes have headers even while their bodies stall', async ({ page }) => {
   const queue = [milk, rent, { ...books, tier: 'queue' }];
@@ -418,44 +253,52 @@ for (const when of ['pending', 'accepted', 'refreshed']) {
   });
 }
 
-test('a rejected Focus reorder reloads even while an earlier reconciliation is pending', async ({ page }) => {
-  const listed = [books, rent, milk];
-  const committed = [milk, { ...books, tier: 'queue' }, rent];
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: listed } }));
-  await page.goto('/focus#list');
-  const reset = page.getByRole('button', { name: 'Reset order' });
-  await expect(reset).toBeVisible();
+// Issue #243: a recovery read must retain genuine rejection, not blame a saved order.
+for (const saved of [false, true]) {
+  test(`Focus reconciles a ${saved ? 'saved' : 'rejected'} order while an earlier read is pending`, async ({
+    page,
+  }) => {
+    const resetOrder = [milk, { ...books, tier: 'queue' }, rent];
+    const reordered = [{ ...rent, tier: 'placed' }, books, milk];
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent, milk] } }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
 
-  const resetting = Promise.withResolvers();
-  let writes = 0;
-  await page.route('**' + orderWrite, route => {
-    writes++;
-    if (writes === 1) resetting.resolve(route);
-    else if (writes === 2) return route.fulfill({ json: { tasks: [{ ...rent, tier: 'placed' }, books, milk] } });
-    else return route.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+    const resetting = Promise.withResolvers();
+    let writes = 0;
+    await page.route('**' + orderWrite, route => {
+      if (++writes === 1) return resetting.resolve(route);
+      expect(route.request().postDataJSON().ids).toEqual([rent.id, books.id]);
+      if (writes === 2) return route.fulfill({ json: { tasks: reordered } });
+      return route.fulfill(saved ? { contentType: 'application/json', body: '{"tasks":' } : unavailable);
+    });
+    const reading = [Promise.withResolvers(), Promise.withResolvers()];
+    let reads = 0;
+    await page.route(focusRead, route => reading[reads++].resolve(route));
+
+    const row = page.locator('#list .row', { hasText: rent.text });
+    await reset.click();
+    const resetWrite = await resetting.promise;
+    const reorderedResponse = page.waitForResponse(r => r.url().endsWith(orderWrite));
+    await row.press('Alt+ArrowUp');
+    await reorderedResponse;
+    await resetWrite.fulfill({ json: { tasks: resetOrder } });
+    const staleRead = await reading[0].promise;
+
+    await row.press('Alt+ArrowUp');
+    const latest = await reading[1].promise;
+    const warning = page.getByText("Couldn't save the new order. Try again.");
+    const titles = page.locator('#list .row-title');
+    if (!saved) await expect(warning).toBeVisible();
+    await staleRead.fulfill(unavailable);
+    await latest.fulfill({ json: { tasks: saved ? reordered : resetOrder } });
+    await expect(titles).toHaveText(saved ? [rent.text, books.text, milk.text] : [milk.text, books.text, rent.text]);
+    if (saved) await expect(warning).toBeHidden();
+    else await expect(warning).toBeVisible();
+    expect(reads).toBe(2);
   });
-  const reconciling = Promise.withResolvers();
-  let reads = 0;
-  await page.route(focusRead, route => {
-    if (++reads === 1) reconciling.resolve(route);
-    else return route.fulfill({ json: { tasks: committed } });
-  });
-
-  const row = page.locator('#list .row', { hasText: rent.text });
-  await reset.click();
-  const resetWrite = await resetting.promise;
-  const reordered = page.waitForResponse(r => r.url().endsWith(orderWrite));
-  await row.press('Alt+ArrowUp');
-  await reordered;
-  await resetWrite.fulfill({ json: { tasks: committed } });
-  const staleRead = await reconciling.promise;
-
-  await row.press('Alt+ArrowUp');
-  await expect(page.getByText("Couldn't save the new order. Try again.")).toBeVisible();
-  await staleRead.fulfill({ status: 503, json: { error: 'Service unavailable' } });
-  await expect(page.locator('#list .row-title')).toHaveText([milk.text, books.text, rent.text]);
-  expect(reads).toBe(2);
-});
+}
 
 for (const when of ['during overlapping writes', 'during their reconciliation']) {
   test(`Focus reconciles when Done commits ${when} with its body still pending`, async ({ page }) => {
