@@ -216,6 +216,95 @@ test('a refresh started during an order response body keeps the committed list i
   await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
 });
 
+test('Focus rereads once overlapping order writes have headers even while their bodies stall', async ({ page }) => {
+  const committed = [rent, milk, { ...books, tier: 'queue' }];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent, milk] } }));
+  await page.route('**' + orderWrite, route => {
+    const { ids } = route.request().postDataJSON();
+    return route.fulfill({ json: { tasks: ids.length ? committed : [milk, rent, books] } });
+  });
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+  const body = await holdResponseBody(page, orderWrite);
+  const reread = Promise.withResolvers();
+  await page.route(focusRead, route => reread.resolve(route));
+
+  await reset.click();
+  await body.reading;
+  await page.locator('#list .row', { hasText: rent.text }).press('Alt+ArrowUp');
+  await (await reread.promise).fulfill({ json: { tasks: committed } });
+  await expect(page.locator('#list .row-title')).toHaveText([rent.text, milk.text, books.text]);
+  body.release();
+});
+
+test('a failed Focus refresh preserves the remaining task while Done is pending', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+  await page.goto('/focus');
+  const done = page.getByRole('button', { name: `Hold to finish: ${books.text}` });
+  await expect(done).toBeVisible();
+
+  const refreshing = Promise.withResolvers();
+  const finishing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route));
+  await page.route(`**/api/focus/${books.id}/done`, route => finishing.resolve(route));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const read = await refreshing.promise;
+  await done.evaluate(button => button.click());
+  const write = await finishing.promise;
+
+  await read.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+  await expect(page.locator('#offline-banner')).toBeVisible();
+  const titles = page.locator('#three .title');
+  await expect(titles).toHaveText([books.text, rent.text]);
+  await write.fulfill({ json: { ok: true } });
+  await expect(titles).toHaveText([rent.text]);
+});
+
+test('a successful Focus reconciliation clears a prior batch’s order rejection', async ({ page }) => {
+  const reordered = [{ ...rent, tier: 'placed' }, books];
+  const resetOrder = [{ ...books, tier: 'queue' }, rent];
+  let committed = [books, rent];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: committed } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+
+  async function overlap(rowText, key, rejectReset) {
+    const resetting = Promise.withResolvers();
+    await page.route(
+      '**' + orderWrite,
+      route => {
+        if (!route.request().postDataJSON().ids.length) return resetting.resolve(route);
+        committed = rejectReset ? reordered : [books, { ...rent, tier: 'placed' }];
+        return route.fulfill({ json: { tasks: committed } });
+      },
+      { times: 2 }
+    );
+    await reset.click();
+    const resetWrite = await resetting.promise;
+    const reorder = page.waitForResponse(response => response.url().endsWith(orderWrite));
+    await page.locator('#list .row', { hasText: rowText }).press(key);
+    await reorder;
+    if (rejectReset) await resetWrite.fulfill({ status: 400, json: { error: 'Invalid order' } });
+    else {
+      committed = resetOrder;
+      await resetWrite.fulfill({ json: { tasks: committed } });
+    }
+  }
+
+  const titles = page.locator('#list .row-title');
+  const rejection = page.getByText("Couldn't save the new order. Try again.");
+  await overlap(rent.text, 'Alt+ArrowUp', true);
+  await expect(titles).toHaveText([rent.text, books.text]);
+  await expect(rejection).toBeVisible();
+  await overlap(books.text, 'Alt+ArrowUp', false);
+  await expect(titles).toHaveText([books.text, rent.text]);
+  await expect(reset).toBeHidden();
+  await expect(rejection).toBeHidden();
+});
+
 test('a rejected Focus reorder reloads even while an earlier reconciliation is pending', async ({ page }) => {
   const listed = [books, rent, milk];
   const committed = [milk, { ...books, tier: 'queue' }, rent];

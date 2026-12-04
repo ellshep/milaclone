@@ -36,13 +36,14 @@ const resetBtn = $('#reset');
 const queueEl = $('#queue');
 
 let tasks = [];
-let loadFailed = false;
+let loadFailed = null;
 let listRequest = 0;
 let lastListSuccess = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 let writingDone = 0;
 const orderWrites = new Set();
+let orderBatch;
 let reconcileOrder = false;
 let reconciliationRequest = 0;
 let deferredList = null;
@@ -94,10 +95,18 @@ async function load({ reconciling = false } = {}) {
       if (request === reconciliationRequest) reconciliationRequest = 0;
       return;
     }
-    if (tasks.length && (pendingReconciliation || pendingOrders.some(write => write.committed))) return;
+    if (loadFailed === false && (writingDone || pendingReconciliation || pendingOrders.some(write => write.committed)))
+      return;
     tasks = [];
     loadFailed = true;
     render();
+  }
+}
+
+function markOverlappingOrders() {
+  reconcileOrder = true;
+  for (const write of orderWrites) {
+    if (write.committed) orderWrites.delete(write);
   }
 }
 
@@ -128,10 +137,9 @@ function render({ preserveActions = false } = {}) {
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed);
-  if (!preserveActions || emptyEl.textContent !== ORDER_REJECTED) {
-    if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
-    else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
-  }
+  if (preserveActions && orderBatch?.rejected) showMessage(ORDER_REJECTED);
+  else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
+  else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
   if (m === 'three') renderThree(preserveActions);
   else renderList();
   if (focused) {
@@ -246,7 +254,7 @@ async function finish(li) {
   li.classList.add('charged');
   navigator.vibrate?.(20);
   saving++;
-  if (orderWrites.size) reconcileOrder = true;
+  if (orderWrites.size) markOverlappingOrders();
   writingDone++;
   const cheer = pause(CHEER_MS);
   const epoch = connectionEpoch();
@@ -312,7 +320,9 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
-  if (orderWrites.size || writingDone) reconcileOrder = true;
+  if (!orderWrites.size && !reconcileOrder) orderBatch = { rejected: false };
+  const batch = orderBatch;
+  if (orderWrites.size || writingDone) markOverlappingOrders();
   const write = { committed: false };
   orderWrites.add(write);
   const epoch = connectionEpoch();
@@ -328,23 +338,33 @@ async function saveOrder(ids) {
     const cutoff = connectionEpoch();
     const listCutoff = ++listRequest;
     lastListSuccess = listCutoff;
-    const view = await r.json();
-    setOnline(epoch, cutoff);
-    // Overlapping writes may commit in a different order from their responses.
-    // Otherwise this result supersedes reads started before the commit was confirmed.
-    if (!reconcileOrder) showList(view, listCutoff);
+    const body = r.json().then(view => {
+      setOnline(epoch, cutoff);
+      return view;
+    });
+    if (reconcileOrder) {
+      void body.catch(() => {});
+      return false;
+    }
+    const view = await body;
+    if (!orderWrites.has(write)) return false;
+    showList(view, listCutoff);
   } catch {
+    if (!orderWrites.has(write)) return false;
     rejected = true;
   } finally {
-    orderWrites.delete(write);
+    if (orderWrites.delete(write) && !rejected) refreshAfterOverlappingWrites();
   }
-  if (rejected) {
-    // A read started before this rejection cannot replace its recovery read.
-    if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
-    else await load();
+  if (!rejected) return true;
+  // A read started before this rejection cannot replace its recovery read.
+  if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
+  else await load();
+  if (batch === orderBatch) {
+    batch.rejected = true;
     showMessage(ORDER_REJECTED);
   }
   refreshAfterOverlappingWrites();
+  return true;
 }
 
 // Dragging, with pointer events so a finger works as well as a mouse. The row
@@ -428,7 +448,7 @@ listEl.addEventListener('keydown', async e => {
   if (!target) return;
   const ids = placementAfterDrop(tasks, li.dataset.id, target.id, e.key === 'ArrowDown');
   if (!ids) return;
-  await saveOrder(ids);
+  if (!(await saveOrder(ids))) return;
   listEl.querySelector(`.row[data-id="${CSS.escape(li.dataset.id)}"]`)?.focus();
 });
 

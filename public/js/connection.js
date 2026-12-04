@@ -79,13 +79,15 @@ async function checkConnection() {
   try {
     // The query bypasses the service worker, and no-store bypasses the HTTP cache.
     const response = await fetch('/api/health?check', { cache: 'no-store' });
-    if (response.ok) {
-      const cutoff = connectionEpoch();
-      await response.json();
-      setOnline(epoch, cutoff);
+    if (!response.ok) {
+      setOffline(epoch);
+      return;
     }
+    const cutoff = connectionEpoch();
+    await response.json();
+    setOnline(epoch, cutoff);
   } catch {
-    // Still unreachable. Try again only on the next browser event.
+    setOffline(epoch);
   }
 }
 

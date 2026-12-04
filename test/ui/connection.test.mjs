@@ -256,6 +256,39 @@ it.each(['before', 'after'])('keeps a newer outage that reports %s the health bo
   expect(status().textContent).toMatch(/^Offline/);
 });
 
+it.each(['HTTP 503', 'failed fetch', 'interrupted body'])(
+  'keeps the banner after a newer health probe has %s',
+  async failure => {
+    const firstBody = Promise.withResolvers();
+    const first = Response.json({ ok: true });
+    const json = vi.spyOn(first, 'json').mockReturnValue(firstBody.promise);
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(first);
+    const second = new Response('{');
+    const secondJSON = vi.spyOn(second, 'json');
+    if (failure === 'failed fetch') fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    else if (failure === 'HTTP 503') fetch.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    else fetch.mockResolvedValueOnce(second);
+    fetch.mockResolvedValueOnce(Response.json({ ok: true }));
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+    await Promise.resolve();
+    expect(json).toHaveBeenCalledOnce();
+    document.dispatchEvent(new Event('visibilitychange'));
+    await Promise.resolve();
+    if (failure === 'interrupted body') await secondJSON.mock.results[0].value.catch(() => {});
+
+    firstBody.resolve({ ok: true });
+    await firstBody.promise;
+    expect(status().textContent).toMatch(/^Offline/);
+
+    window.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(status().textContent).toBe(''));
+    expect(fetch).toHaveBeenCalledTimes(3);
+  }
+);
+
 // #243: an old read failure cannot override a newer disconnect or recovery.
 it.each(['before', 'after'])('ignores a pre-outage read that fails %s the recovery probe returns', async order => {
   let failRead, finishProbe;
