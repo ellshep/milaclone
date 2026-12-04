@@ -147,8 +147,8 @@ destination while it remains a Logs board on Home, even if the owner chooses
 **Block Agents** or deletes the log card. If a blocked log board is renamed or
 nested, the ranker keeps updating the same card there until agents are allowed.
 The dry run prints the planned moves as `→ List: task - reason` and the log entry
-it would write. The ranker rebuilds the log document on every live run, so
-text above the first run, lists and quotes are dropped.
+it would write. The ranker skips rewriting logs with content before the first
+run heading. When it rebuilds a log, it keeps run headings and paragraphs.
 
 To undo a move: "Back to Inbox" comes with the focus page's row menu (F4.3 in
 `docs/focus-redesign.md`). Until then, move it back with the task API, using the

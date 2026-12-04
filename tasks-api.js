@@ -53,8 +53,11 @@ const filingBoardKey = 'filingLogCanvasId';
 const filingBoardId = () => stmt.getMeta.get(filingBoardKey)?.value;
 const filingLogId = () => stmt.getMeta.get(filingLogKey)?.value;
 const liveFilingLog = () => stmt.getItem.get(filingLogId() ?? null);
-const markedLog = row => row?.type === 'document' && rowToItem(row).data?.filingLog === true;
 const filingLogAuth = (req, res, next) => (req.body?.filingLog === true ? auth(req, res, next) : next());
+const legacyFilingLog = db.prepare(`
+  SELECT id FROM items WHERE canvasId = ? AND type = 'document' AND trashedBy IS NULL
+    AND json_type(data, '$.filingLog') = 'true' ORDER BY createdAt, id LIMIT 1
+`);
 const oldestLogs = db.prepare(`
   SELECT c.id, c.agentAccess FROM items i JOIN canvases c ON c.id = json_extract(i.data, '$.childCanvasId')
   WHERE i.canvasId = ? AND c.parentCanvasId = i.canvasId AND i.type = 'board' AND c.title = 'Logs'
@@ -68,15 +71,19 @@ function filingLogTarget(root = rootCanvasId(), board = stmt.getCanvas.get(filin
 }
 
 function canMoveFilingLog(itemId) {
+  const root = rootCanvasId();
+  const tracked = filingLogId();
+  if (!tracked) return legacyFilingLog.get(root)?.id === itemId;
   const item = stmt.getItem.get(itemId);
   if (!item || item.type !== 'document') return false;
-  const onHome = item.canvasId === rootCanvasId();
-  const tracked = filingLogId();
-  if (!tracked) return onHome && markedLog(item);
   return (
     tracked === itemId &&
-    (onHome || (item.canvasId === filingBoardId() && stmt.getCanvas.get(item.canvasId)?.agentAccess))
+    (item.canvasId === root || (item.canvasId === filingBoardId() && stmt.getCanvas.get(item.canvasId)?.agentAccess))
   );
+}
+
+function canCreateFilingLog() {
+  return !liveFilingLog() && (!!filingLogId() || !legacyFilingLog.get(rootCanvasId()));
 }
 
 function recordFilingLog(canvasId, itemId) {
@@ -88,14 +95,11 @@ function filingLogState(root) {
   const board = stmt.getCanvas.get(filingBoardId() ?? null);
   const logId = filingLogId();
   const item = logId && stmt.getItem.get(logId);
-  const source = item && (item.canvasId === board?.id ? board : stmt.getCanvas.get(item.canvasId));
   return {
     rootCanvasId: root,
     filingLogTarget: filingLogTarget(root, board ?? null),
-    filingLogDestination: board
-      ? { id: board.id, title: board.title, parentCanvasId: board.parentCanvasId, agentAccess: !!board.agentAccess }
-      : null,
-    filingLog: logId ? { id: logId, canvasId: item?.canvasId ?? null, agentAccess: !!source?.agentAccess } : null,
+    filingLogDestination: board ? { id: board.id } : null,
+    filingLog: logId ? { id: logId, canvasId: item?.canvasId ?? null } : null,
   };
 }
 
@@ -392,7 +396,7 @@ module.exports.filingLog = {
   filingLogAuth,
   filingLogTarget,
   liveFilingLog,
-  markedLog,
+  canCreateFilingLog,
   canMoveFilingLog,
   recordFilingLog,
   filingBoardId,

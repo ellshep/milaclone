@@ -292,16 +292,14 @@ def log_runs(doc: dict | None) -> list[dict]:
             or not isinstance(doc.get("content"), list) or not doc["content"]):
         raise ValueError("invalid Filing log document")
     runs = []
-    has_history = False
     for node in doc["content"]:
         text = _node_text(node, _LOG_BLOCKS)
-        has_history |= bool(text.strip()) or node["type"] != "paragraph"
         if node["type"] == "heading":
             runs.append({"at": text, "lines": []})
+        elif not runs and (text.strip() or node["type"] != "paragraph"):
+            raise ValueError("invalid Filing log history without run headings")
         elif node["type"] == "paragraph" and runs and text:
             runs[-1]["lines"].append(text)
-    if has_history and not runs:
-        raise ValueError("invalid Filing log history without run headings")
     return runs
 
 

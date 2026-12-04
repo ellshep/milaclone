@@ -24,14 +24,14 @@ const {
   taskAuth,
   filingLog: {
     filingLogState,
-    filingLogAuth,
+    filingLogAuth: authorizeFilingLog,
     filingLogTarget,
     liveFilingLog,
-    markedLog,
+    canCreateFilingLog,
     canMoveFilingLog,
     recordFilingLog,
     filingBoardId,
-  },
+  } = {},
 } = require('./tasks-api');
 const tasklist = require('./tasklist');
 
@@ -64,6 +64,11 @@ const BOARD_ICONS = [
 const randomBoardIcon = () => BOARD_ICONS[Math.floor(Math.random() * BOARD_ICONS.length)];
 
 const router = express.Router();
+const filingLogUnavailable = res => res.status(503).json({ error: 'filing log is unavailable' });
+const filingLogAuth = (req, res, next) => {
+  if (req.body?.filingLog !== true) return next();
+  return canCreateFilingLog ? authorizeFilingLog(req, res, next) : filingLogUnavailable(res);
+};
 
 // A card may only sit inside a live column on its own canvas, and columns
 // never nest (two columns parenting each other would both vanish).
@@ -120,6 +125,7 @@ const canvasOut = c => Object.assign({}, c, { agentAccess: !!c.agentAccess });
 router.get('/api/root', (req, res) => {
   const root = rootCanvasId();
   if (req.query.filingLog !== 'true') return res.json({ rootCanvasId: root });
+  if (!canCreateFilingLog) return filingLogUnavailable(res);
   taskAuth(req, res, () => res.json(filingLogState(root)));
 });
 
@@ -144,20 +150,7 @@ router.patch('/api/canvas/:id', filingLogAuth, (req, res) => {
   const canvas = stmt.getCanvas.get(req.params.id);
   if (!canvas) return res.status(404).json({ error: 'not found' });
   if (req.body?.filingLog === true) {
-    const { filingLogItemId: itemId } = req.body;
-    if (canvas.id !== filingLogTarget()) {
-      return res.status(409).json({ error: 'board is not available for the filing log' });
-    }
-    const canonical = liveFilingLog();
-    if (canonical && (itemId !== canonical.id || canvas.id !== filingBoardId())) {
-      return res.status(409).json({ error: 'canonical filing log already exists' });
-    }
-    const log = typeof itemId === 'string' && stmt.getItem.get(itemId);
-    if (!markedLog(log) || log.canvasId !== canvas.id) {
-      return res.status(400).json({ error: 'invalid filing log document' });
-    }
-    db.transaction(recordFilingLog)(canvas.id, itemId);
-    return res.json(canvasOut(canvas));
+    return res.status(400).json({ error: 'filing log registration is unavailable on this route' });
   }
   const { title, color, icon, agentAccess } = req.body || {};
   if (typeof title === 'string') canvas.title = title.slice(0, 200);
@@ -186,14 +179,6 @@ router.post('/api/item', filingLogAuth, (req, res) => {
   ) {
     return res.status(400).json({ error: 'invalid filing log item' });
   }
-  if (filingLog) {
-    const target = b.type === 'board' ? null : canvas.id;
-    const sourceOk =
-      logToMove === undefined ? !liveFilingLog() : typeof logToMove === 'string' && canMoveFilingLog(logToMove);
-    if (target !== filingLogTarget() || !sourceOk) {
-      return res.status(409).json({ error: 'filing log source or destination changed' });
-    }
-  }
   if (badParent(b.parentItemId, b.canvasId, null, b.type || 'note')) {
     return res.status(400).json({ error: 'bad parentItemId' });
   }
@@ -215,6 +200,7 @@ router.post('/api/item', filingLogAuth, (req, res) => {
     data: b.data || {},
     createdAt: Date.now(),
   };
+  if (!filingLog && typeof item.data === 'object') delete item.data.filingLog;
   if (RICH_TYPES.has(item.type)) item.data = toRich(item.data);
   if (Array.isArray(item.data.tasks)) {
     const tasks = tasklist.withIds(item.data.tasks, () => id('t_'));
@@ -222,7 +208,13 @@ router.post('/api/item', filingLogAuth, (req, res) => {
     item.data.tasks = item.type === 'todo' ? tasklist.stampStatus(tasks.map(tasklist.upgradeTask), [], null) : tasks;
   }
 
-  db.transaction(() => {
+  const created = db.transaction(() => {
+    if (filingLog) {
+      const target = item.type === 'board' ? null : canvas.id;
+      const sourceOk =
+        logToMove === undefined ? canCreateFilingLog() : typeof logToMove === 'string' && canMoveFilingLog(logToMove);
+      if (target !== filingLogTarget() || !sourceOk) return false;
+    }
     // A board item owns a freshly created child canvas.
     if (item.type === 'board') {
       const childId = id('c_');
@@ -248,7 +240,9 @@ router.post('/api/item', filingLogAuth, (req, res) => {
       recordFilingLog(canvas.id, item.id);
     }
     stmt.insertItem.run(Object.assign({}, item, { data: JSON.stringify(item.data) }));
+    return true;
   })();
+  if (!created) return res.status(409).json({ error: 'filing log source or destination changed' });
 
   if (item.type === 'board' && item.data.childCanvasId) Object.assign(item, childFields(item));
 
@@ -260,7 +254,10 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
   if (!row) return res.status(404).json({ error: 'not found' });
   const it = rowToItem(row);
   const b = req.body || {};
-  if (b.filingLog === true && (it.id !== liveFilingLog()?.id || it.canvasId !== filingBoardId())) {
+  if (
+    b.filingLog === true &&
+    (it.id !== liveFilingLog()?.id || it.canvasId !== filingBoardId() || it.canvasId !== filingLogTarget())
+  ) {
     return res.status(409).json({ error: 'filing log source or destination changed' });
   }
   const linkError = itemLinkError(it, b.data);
@@ -287,6 +284,7 @@ router.patch('/api/item/:id', filingLogAuth, (req, res) => {
     return res.status(400).json({ error: 'bad parentItemId' });
   }
   if (b.data && typeof b.data === 'object') {
+    delete b.data.filingLog;
     const stored = it.data.tasks;
     const storedEntries = it.data.entries;
     const { childCanvasId: ignoredChild, __proto__: ignoredProto, ...changes } = b.data; // oxlint-disable-line no-unused-vars -- never merge structural keys
@@ -382,14 +380,13 @@ router.post('/api/item/:id/move', filingLogAuth, (req, res) => {
   if (!t) return;
   const filingLog = req.body?.filingLog === true;
   const itemId = req.params.id;
-  if (filingLog && (t.canvasId !== filingLogTarget() || !canMoveFilingLog(itemId))) {
-    return res.status(409).json({ error: 'filing log cannot be moved' });
-  }
   const ok = db.transaction(() => {
+    if (filingLog && (t.canvasId !== filingLogTarget() || !canMoveFilingLog(itemId))) return null;
     const moved = moveItemDeep(t.list, t.canvasId);
     if (moved && filingLog) recordFilingLog(t.canvasId, itemId);
     return moved;
   })();
+  if (ok === null) return res.status(409).json({ error: 'filing log cannot be moved' });
   if (!ok) return res.status(400).json({ error: 'cannot move a board inside itself' });
   res.json(rowToItem(stmt.getItem.get(itemId)));
 });
