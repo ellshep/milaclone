@@ -148,8 +148,9 @@ run first, the last 30 kept. The dry run prints the planned moves as
 text above the first run, lists and quotes are dropped.
 
 You can undo filing this way only if it is still the task's most recent move.
-Check that `GET /api/tasks` reports `moved.by: "ranker"` and that `moved.from`
-is the Inbox list id. Then send `moved.from` as `listId`. The ranker leaves
+Look up the task with `GET /api/tasks?status=all`, which includes completed
+and stale tasks. Check that `moved.by` is `"ranker"` and `moved.from` is the
+Inbox list id. Then send `moved.from` as `listId`. The ranker leaves
 the returned task in the Inbox. If the task moved again, `moved.from` refers
 to that later move's source, not the original filing source.
 
