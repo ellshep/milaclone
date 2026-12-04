@@ -248,12 +248,11 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
         return [note or "No Inbox tasks to file."]
 
     def line(d):
-        reason = " ".join(d["reason"].split()) or "no reason given"
         if d.get("skipped"):
-            return f'Not moved "{d["text"]}": {reason}'
+            return f'Not moved "{d["text"]}": {d["reason"]}'
         if d["list"]:
-            return f'Moved "{d["text"]}" to {d["list"]}: {reason}'
-        return f'Left "{d["text"]}" in the Inbox: {reason}'
+            return f'Moved "{d["text"]}" to {d["list"]}: {d["reason"]}'
+        return f'Left "{d["text"]}" in the Inbox: {d["reason"]}'
     return [" ".join(line(d).splitlines()) for d in decisions]
 
 
@@ -263,25 +262,33 @@ _LOG_STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2} (?:[A-Z]{2,8}|ChST|[+-]\
 _LOG_DECISION = re.compile(r'(?:Moved ".*" to .+|Left ".*" in the Inbox|Not moved ".*"): [^\r\n]+', re.DOTALL)
 
 
-def _node_text(node: object, allowed: tuple[str, ...]) -> str:
-    if not isinstance(node, dict) or node.get("type") not in allowed:
+def _block_lines(node: object) -> list[str]:
+    if not isinstance(node, dict) or node.get("type") not in _LOG_BLOCKS:
         raise ValueError("invalid Filing log node")
-    kind = node["type"]
     content = node.get("content", [])
     if not isinstance(content, list):
         raise ValueError("invalid Filing log node content")
-    if kind == "text":
-        text = node.get("text")
-        if not isinstance(text, str) or not text or content:
-            raise ValueError("invalid Filing log text")
-        return text
     if "text" in node:
         raise ValueError("invalid Filing log text")
-    if kind == "hardBreak":
-        if content:
+    lines, parts = [], []
+    for child in content:
+        if not isinstance(child, dict) or child.get("type") not in _LOG_INLINE:
+            raise ValueError("invalid Filing log inline node")
+        children = child.get("content", [])
+        if not isinstance(children, list) or children:
             raise ValueError("invalid Filing log node content")
-        return "\n"
-    return "".join(_node_text(child, _LOG_INLINE) for child in content)
+        if child["type"] == "hardBreak":
+            if "text" in child:
+                raise ValueError("invalid Filing log text")
+            lines.append("".join(parts))
+            parts.clear()
+        else:
+            text = child.get("text")
+            if not isinstance(text, str) or not text:
+                raise ValueError("invalid Filing log text")
+            parts.append(text)
+    lines.append("".join(parts))
+    return lines
 
 
 def log_runs(doc: dict | None) -> list[dict]:
@@ -292,44 +299,40 @@ def log_runs(doc: dict | None) -> list[dict]:
         raise ValueError("invalid Filing log document")
     runs = []
     for node in doc["content"]:
-        text = _node_text(node, _LOG_BLOCKS)
+        lines = _block_lines(node)
+        text = "\n".join(lines)
         if node["type"] == "heading":
             if not _LOG_STAMP.fullmatch(text.strip()):
                 raise ValueError("invalid Filing log history with a non-timestamp heading")
-            runs.append({"at": text, "lines": []})
+            runs.append({"at": text, "lines": [], "nodes": [node]})
         elif not runs:
             if text.strip():
                 raise ValueError("invalid Filing log history without run headings")
         else:
-            lines = text.split("\n")
             for i, line in enumerate(lines):
                 if _LOG_STAMP.fullmatch(line.strip()) and (
                     not _LOG_DECISION.fullmatch(text) or _LOG_DECISION.fullmatch("\n".join(lines[:i]))
                 ):
                     raise ValueError("invalid Filing log history with a run timestamp outside its heading")
             runs[-1]["lines"].append(text)
+            runs[-1]["nodes"].append(node)
     return runs
 
 
-def log_card(runs: list[dict]) -> dict:
+def log_card(entry: dict, runs: list[dict]) -> dict:
     """The Filing log card's data: the TipTap doc the board shows, and its plain
     text for the snippet, search and export (a document card keeps both itself)."""
     def node(kind, text, **attrs):
-        inline = []
-        for index, part in enumerate(text.split("\n")):
-            if index:
-                inline.append({"type": "hardBreak"})
-            if part:
-                inline.append({"type": "text", "text": part})
         return {"type": kind, **({"attrs": attrs} if attrs else {}),
-                **({"content": inline} if inline else {})}
-    content, text = [], []
-    for r in runs:
-        content.append(node("heading", r["at"], level=2))
-        content += [node("paragraph", line) for line in r["lines"]]
-        text += [r["at"], *r["lines"], ""]
+                **({"content": [{"type": "text", "text": text}]} if text else {})}
+    content = [node("heading", entry["at"], level=2)]
+    content.extend(node("paragraph", line) for line in entry["lines"])
+    text = ["\n".join([entry["at"], *entry["lines"]])]
+    for run in runs[:LOG_RUNS - 1]:
+        content.extend(run["nodes"])
+        text.append("\n".join([run["at"], *run["lines"]]))
     return {"doc": {"type": "doc", "content": content},
-            "text": "\n".join(text[:-1])}
+            "text": "\n\n".join(text)}
 
 
 def stamp(tz: str) -> str:
@@ -349,7 +352,7 @@ def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) 
         runs = log_runs(stored.get("doc") if isinstance(stored, dict) else None) if card else []
         if card and not runs and stored.get("text"):
             raise ValueError("invalid Filing log history without run headings")
-        data = log_card([entry, *runs][:LOG_RUNS])
+        data = log_card(entry, runs)
         if card:
             client.update_item(card["id"], data, card.get("filingLogRevision"))
         else:

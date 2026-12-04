@@ -283,13 +283,13 @@ def test_filing_log_explains_what_was_left(monkeypatch):
     tasks = [task(f"t{i}", "rest", inbox=True) for i in range(rank.FILE_CAP + 1)]
     tasks += [task("odd", "rest", inbox=True), task("mute", "rest", inbox=True)]
     client = FakeClient(tasks, lists=LISTS)
-    files(monkeypatch, *[("Errands", "errand")] * (rank.FILE_CAP + 1), ("Garage", "a garage job"))
+    files(monkeypatch, *[("Errands", "errand")] * (rank.FILE_CAP + 1), ("Garage  supplies\nand tools", "a garage job"))
     client.gone = [{"id": "t0", "reason": "it left the Inbox\nbefore the move"}]
     assert rank.run(FAKE, client, "one-tier") == 0
     lines = rank.log_runs(client.log["data"]["doc"])[0]["lines"]
     assert lines[0] == 'Not moved "T0": it left the Inbox before the move'
     assert lines[rank.FILE_CAP] == f'Left "T{rank.FILE_CAP}" in the Inbox: the nightly limit of 10 moves was reached'
-    assert lines[-2:] == ['Left "Odd" in the Inbox: Garage isn\'t a Filing list',
+    assert lines[-2:] == ['Left "Odd" in the Inbox: Garage  supplies and tools isn\'t a Filing list',
                           'Left "Mute" in the Inbox: the model gave no answer for it']
 
 

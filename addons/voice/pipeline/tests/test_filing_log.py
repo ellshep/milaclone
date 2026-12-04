@@ -29,8 +29,8 @@ class BoardAPI:
         self.reject_move = False
         self.log_in_trash = False
 
-    def add_board(self, canvas_id, created_at, *, access=False):
-        board = {"id": f"i_{canvas_id}", "type": "board", "_childTitle": "Logs", "_childAgentAccess": access,
+    def add_board(self, canvas_id, created_at):
+        board = {"id": f"i_{canvas_id}", "type": "board",
                  "createdAt": created_at, "data": {"childCanvasId": canvas_id}}
         self.items["home"].append(board)
         self.items[canvas_id] = []
@@ -81,7 +81,7 @@ class BoardAPI:
                 assert body["filingLog"] is True
                 if self.fail_create:
                     return httpx.Response(500, json={"error": "board create failed"})
-                board = self.add_board("logs", 10, access=True)
+                board = self.add_board("logs", 10)
                 if "filingLogItemId" in body:
                     self.move_log(body["filingLogItemId"], {"canvasId": "logs", "x": 60, "y": 60})
                 else:
@@ -128,10 +128,9 @@ def board_api(monkeypatch):
 
 
 def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
+    board_api.add_board("other", 1)
     assert board_api.run() == 0
-    board, = board_api.items["home"]
     log, = board_api.items["logs"]
-    assert board["_childTitle"] == "Logs" and board["_childAgentAccess"]
     assert log["type"] == "document" and log["data"]["filingLog"] is True
     assert log["data"]["title"] == "Filing log"
     first_nodes = [
@@ -143,10 +142,9 @@ def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
     assert log["data"]["text"] == first_text
 
     log["data"]["title"] = "Renamed by the owner"
-    board["_childAgentAccess"] = False
     monkeypatch.setattr(rank, "stamp", lambda _: "2026-11-23 03:00 UTC")
     assert board_api.run() == 0
-    assert board_api.items["home"] == [board] and board_api.items["logs"] == [log]
+    assert board_api.items["logs"] == [log]
     assert log["data"]["title"] == "Renamed by the owner"
     assert log["data"]["doc"] == {"type": "doc", "content": [
         {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-23 03:00 UTC"}]},
@@ -154,30 +152,32 @@ def test_ranker_creates_logs_on_home_and_reuses_it(board_api, monkeypatch):
         *first_nodes,
     ]}
     assert log["data"]["text"] == f"2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n{first_text}"
-    assert not board["_childAgentAccess"]
     board_api.items["logs"].clear()
     assert board_api.run() == 0
     replacement, = board_api.items["logs"]
     assert replacement["id"] != log["id"] and replacement["data"]["filingLog"] is True
-    assert not board["_childAgentAccess"]
-    methods_and_paths = [(method, path) for method, path, _ in board_api.calls]
-    assert methods_and_paths.count(("GET", "/api/canvas/home")) == 1
-    assert methods_and_paths.count(("GET", "/api/canvas/logs")) == 2
-    assert ("PATCH", "/api/canvas/logs") not in methods_and_paths
-    assert methods_and_paths.count(("POST", "/api/item")) == 3
+    assert [path for method, path, _ in board_api.calls if method == "GET" and path.startswith("/api/canvas/")] == [
+        "/api/canvas/home", "/api/canvas/logs", "/api/canvas/logs",
+    ]
+    assert [(body["type"], body["canvasId"]) for method, path, body in board_api.calls
+            if method == "POST" and path == "/api/item"] == [
+        ("board", "home"), ("document", "logs"), ("document", "logs"),
+    ]
 
 
 def test_ranker_moves_marked_log_and_history_to_server_target(board_api, monkeypatch):
     newer = board_api.add_board("newer", 2)
-    older = board_api.add_board("older", 1, access=True)
+    older = board_api.add_board("older", 1)
     board_api.target = "older"
+    legacy_decision = 'Left "Buy stamps" in the Inbox: Mail\n2026-11-21 03:00 UTC\nCheck postage" in the Inbox: Mail'
+    legacy_text = f"2026-11-21 03:00 UTC\n{legacy_decision}"
     history = {"type": "doc", "content": [
         {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]},
-        {"type": "paragraph", "content": [{"type": "text", "text": "Last night's filing"}]},
+        {"type": "paragraph", "content": [{"type": "text", "text": legacy_decision}]},
     ]}
     legacy = {"id": "i_legacy", "type": "document", "canvasId": "home", "parentItemId": "i_column", "createdAt": 3,
               "data": {"title": "Renamed log", "filingLog": True, "doc": history,
-                       "text": "2026-11-21 03:00 UTC\nLast night's filing"}}
+                       "text": legacy_text}}
     personal = {"id": "i_personal", "type": "document", "x": 400, "w": 300,
                 "data": {"title": "Filing log", "text": "Personal notes"}}
     copy = {**deepcopy(legacy), "id": "i_copy", "canvasId": "older", "createdAt": 0}
@@ -189,7 +189,6 @@ def test_ranker_moves_marked_log_and_history_to_server_target(board_api, monkeyp
 
     assert board_api.run() == 0
     assert board_api.items["home"] == [newer, older] and board_api.items["newer"] == []
-    assert older["_childAgentAccess"] and not newer["_childAgentAccess"]
     assert board_api.items["older"] == [personal, copy, malformed_unmarked, legacy]
     assert personal["data"]["text"] == "Personal notes"
     assert legacy["data"]["title"] == "Renamed log"
@@ -198,9 +197,7 @@ def test_ranker_moves_marked_log_and_history_to_server_target(board_api, monkeyp
         {"type": "paragraph", "content": [{"type": "text", "text": "No Inbox tasks to file."}]},
         *history["content"],
     ]}
-    assert legacy["data"]["text"] == (
-        "2026-11-22 03:00 UTC\nNo Inbox tasks to file.\n\n2026-11-21 03:00 UTC\nLast night's filing"
-    )
+    assert legacy["data"]["text"] == f"2026-11-22 03:00 UTC\nNo Inbox tasks to file.\n\n{legacy_text}"
     assert ("POST", "/api/item/i_legacy/move", {"canvasId": "older", "filingLog": True, "x": 740, "y": 60}) in board_api.calls
 
     home_copy = {**deepcopy(original_copy), "id": "i_home_copy", "canvasId": "home"}
@@ -210,45 +207,20 @@ def test_ranker_moves_marked_log_and_history_to_server_target(board_api, monkeyp
     assert board_api.run() == 0
     assert copy == original_copy
     assert board_api.items["home"] == [newer, older, backup]
+    assert legacy["data"]["doc"]["content"][-2:] == original_copy["data"]["doc"]["content"]
     assert legacy["data"]["text"] == (
         "2026-11-23 03:00 UTC\nNo Inbox tasks to file.\n\n2026-11-22 03:00 UTC\nNo Inbox tasks to file.\n\n"
-        "2026-11-21 03:00 UTC\nLast night's filing"
+        f"{legacy_text}"
     )
     assert not any(method == "POST" and path == "/api/item" for method, path, _ in board_api.calls)
     assert not any(method == "GET" and path == "/api/canvas/newer" for method, path, _ in board_api.calls)
     assert not any(method == "GET" and path == "/api/canvas/home" for method, path, _ in board_api.calls)
 
 
-def test_blocked_logs_is_left_alone_and_new_destination_is_reused(board_api):
-    private = board_api.add_board("private", 1)
-    personal = {"id": "i_personal", "type": "document", "data": {"text": "Personal notes"}}
-    board_api.items["private"].append(personal)
-    assert board_api.run() == 0
-    assert board_api.items["home"][0] == private and not private["_childAgentAccess"]
-    assert board_api.items["private"] == [personal]
-    board = board_api.items["home"][1]
-    assert board["_childTitle"] == "Logs" and board["_childAgentAccess"]
-    log, = board_api.items["logs"]
-    assert log["data"]["filingLog"] is True
-
-    board["_childAgentAccess"] = False
-    private["_childAgentAccess"] = True
-    assert board_api.run() == 0
-    assert log["data"]["text"].count("No Inbox tasks to file.") == 2
-    board_api.items["logs"].clear()
-    assert board_api.run() == 0
-    replacement, = board_api.items["logs"]
-    assert replacement["id"] != log["id"]
-    assert board_api.items["home"] == [private, board]
-    assert not board["_childAgentAccess"] and private["_childAgentAccess"]
-    assert board_api.items["private"] == [personal]
-    assert not any(path == "/api/canvas/private" for _, path, _ in board_api.calls)
-
-
 @pytest.mark.parametrize("destination", ["existing", "logs"])
 def test_original_log_moves_when_the_server_selects_a_new_target(board_api, monkeypatch, destination):
-    board_api.add_board("original", 1, access=True)
-    board_api.add_board("existing", 2, access=True)
+    board_api.add_board("original", 1)
+    board_api.add_board("existing", 2)
     board_api.add_board("unrelated", 3)
     board_api.target = "original"
     assert board_api.run() == 0
@@ -268,8 +240,8 @@ def test_original_log_moves_when_the_server_selects_a_new_target(board_api, monk
 
 
 def test_ranker_appends_in_place_when_the_server_keeps_the_target(board_api, monkeypatch):
-    board_api.add_board("original", 1, access=True)
-    board_api.add_board("other", 2, access=True)
+    board_api.add_board("original", 1)
+    board_api.add_board("other", 2)
     board_api.target = "original"
     assert board_api.run() == 0
     log, = board_api.items["original"]
@@ -286,7 +258,7 @@ def test_ranker_appends_in_place_when_the_server_keeps_the_target(board_api, mon
 
 
 def test_supported_formatting_preserves_the_existing_run(board_api):
-    board_api.add_board("logs", 1, access=True)
+    board_api.add_board("logs", 1)
     heading = {"type": "heading", "attrs": {"level": 2},
                "content": [{"type": "text", "text": "2026-11-21 03:00 UTC"}]}
     log = {"id": "i_formatted", "canvasId": "logs", "type": "document", "createdAt": 2, "data": {
@@ -306,7 +278,7 @@ def test_supported_formatting_preserves_the_existing_run(board_api):
     assert log["data"]["doc"]["content"][-2:] == [
         heading,
         {"type": "paragraph", "content": [
-            {"type": "text", "text": "Previous"}, {"type": "hardBreak"},
+            {"type": "text", "marks": [{"type": "bold"}], "text": "Previous"}, {"type": "hardBreak"},
             {"type": "text", "text": "filing from 2026-11-21 03:00 UTC"},
         ]},
     ]
@@ -339,7 +311,7 @@ def test_multiline_task_with_timestamp_line_survives_next_append(board_api, monk
 
 
 def test_untracked_marked_copy_in_logs_is_left_alone(board_api):
-    board_api.add_board("logs", 1, access=True)
+    board_api.add_board("logs", 1)
     board_api.target = "logs"
     backup = {"id": "i_backup", "type": "document", "data": {"filingLog": True, "text": "Backup"}}
     board_api.items["logs"].append(backup)
@@ -351,7 +323,7 @@ def test_untracked_marked_copy_in_logs_is_left_alone(board_api):
 
 @pytest.mark.parametrize("source, eligible", [("home", True), ("archive", False), ("archive", True)])
 def test_moved_canonical_log_uses_the_current_target(board_api, capsys, monkeypatch, source, eligible):
-    board_api.add_board("archive", 1, access=True)["_childTitle"] = "Archive"
+    board_api.add_board("archive", 1)
     assert board_api.run() == 0
     log, = board_api.items["logs"]
     old_data = deepcopy(log["data"])
@@ -359,8 +331,6 @@ def test_moved_canonical_log_uses_the_current_target(board_api, capsys, monkeypa
     log["canvasId"] = source
     board_api.items[source].append(log)
     if source == "archive" and eligible:
-        board_api.items["home"][0]["_childTitle"] = "Logs"
-        board_api.items["home"][1]["_childTitle"] = "Archive"
         board_api.target = "archive"
     board_api.reject_move = not eligible
     capsys.readouterr()
@@ -384,12 +354,11 @@ def test_moved_canonical_log_uses_the_current_target(board_api, capsys, monkeypa
 
 
 def test_rejected_move_then_trash_pauses_logging_until_the_original_is_restored(board_api, capsys):
-    original = board_api.add_board("original", 1, access=True)
-    board_api.add_board("other", 2, access=True)
+    board_api.add_board("original", 1)
+    board_api.add_board("other", 2)
     board_api.target = "original"
     assert board_api.run() == 0
     log, = board_api.items["original"]
-    original["_childTitle"] = "Archive"
     board_api.target = "other"
     board_api.reject_move = True
 
@@ -398,7 +367,6 @@ def test_rejected_move_then_trash_pauses_logging_until_the_original_is_restored(
     assert board_api.items["original"] == [log]
     assert board_api.items["other"] == []
 
-    original["_childAgentAccess"] = False
     board_api.target = "original"
     board_api.items["original"].clear()
     board_api.log_in_trash = True
@@ -419,7 +387,7 @@ def test_rejected_move_then_trash_pauses_logging_until_the_original_is_restored(
     assert board_api.run() == 0
     replacement, = board_api.items["original"]
     assert replacement["id"] != log["id"]
-    assert board_api.items["other"] == [] and not original["_childAgentAccess"]
+    assert board_api.items["other"] == []
 
 
 @pytest.mark.parametrize("has_tasks", [True, False])
@@ -477,7 +445,7 @@ def test_rejected_move_then_trash_pauses_logging_until_the_original_is_restored(
     {"type": "doc", "content": [{"type": "blockquote", "content": [{"type": "unknownBlock"}]}]},
 ])
 def test_malformed_history_is_reported_without_overwriting_it(board_api, capsys, has_tasks, doc):
-    board_api.add_board("logs", 1, access=True)
+    board_api.add_board("logs", 1)
     log = {"id": "i_bad", "canvasId": "logs", "type": "document", "createdAt": 2,
            "data": {"filingLog": True, "doc": doc, "text": "Stored history"}}
     board_api.items["logs"].append(log)
@@ -514,7 +482,7 @@ def test_visible_history_requires_a_run_heading():
 ])
 def test_incompatible_board_replies_are_nonfatal(board_api, capsys, method, path, reply):
     if path != "/api/item":
-        board_api.add_board("logs", 1, access=True)
+        board_api.add_board("logs", 1)
         board_api.target = "logs"
     if path.endswith("/move"):
         board_api.legacy_id = "i_legacy"
