@@ -17,6 +17,7 @@ let sequence = 0;
 let disconnectedEpoch = 0;
 let confirmedEpoch = 0;
 let failedEpoch = 0;
+const cachedReads = new WeakSet();
 
 export function connectionEpoch() {
   return ++sequence;
@@ -49,15 +50,20 @@ export function setOnline(epoch = connectionEpoch(), cutoff = epoch) {
   showStatus('');
 }
 
-export async function readJSON(url, { requireOk = false } = {}) {
+export function acceptCachedRead(data) {
+  if (cachedReads.delete(data)) setOffline(connectionEpoch());
+}
+
+export async function readJSON(url, { requireOk = false, deferCache = false } = {}) {
   const epoch = connectionEpoch();
   try {
     const response = await fetch(url);
     const cutoff = connectionEpoch();
-    const unavailable = response.status >= 500 || response.headers.get('X-Mila-Cache') === 'hit';
+    const unavailable = response.status >= 500;
+    const cached = response.headers.get('X-Mila-Cache') === 'hit';
     if (unavailable) setOffline(epoch);
     if (requireOk && !response.ok) {
-      if (!unavailable)
+      if (!unavailable && !cached)
         void response.text().then(
           body => {
             try {
@@ -72,7 +78,10 @@ export async function readJSON(url, { requireOk = false } = {}) {
       return null;
     }
     const data = await response.json();
-    if (!unavailable) setOnline(epoch, cutoff);
+    if (cached) {
+      if (!deferCache) setOffline(connectionEpoch());
+      else if (data && typeof data === 'object') cachedReads.add(data);
+    } else if (!unavailable) setOnline(epoch, cutoff);
     return data;
   } catch (error) {
     setOffline(epoch);

@@ -10,6 +10,7 @@ import { closeCtx } from './menus.js';
 import { updateMobileChrome } from './mobile.js';
 import { updateSelectionChrome } from './boardchrome.js';
 import { resetFilter } from './labels.js';
+import { acceptCachedRead } from './connection.js';
 
 // Board navigation: openCanvas is the single primitive for showing a board,
 // reloadView re-fetches the one on screen. Kept out of main.js so the modules
@@ -25,7 +26,7 @@ export async function openCanvas(id, { replace = false } = {}) {
   const seq = ++navSeq;
   navTarget = id;
   const hashAtStart = location.hash;
-  const view = await api.canvas(id);
+  const view = await api.canvas(id, { deferCache: true });
   if (seq !== navSeq) return;
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
@@ -37,6 +38,7 @@ export async function openCanvas(id, { replace = false } = {}) {
     toast('Board not found');
     return;
   }
+  acceptCachedRead(view);
   if (prevId !== id) resetFilter(); // a filter belongs to its board
   state.cam = loadCam(id);
   selectIds([]);
@@ -54,8 +56,9 @@ export async function openCanvas(id, { replace = false } = {}) {
 // Re-fetch the current board after a server-side change (paste, restore) without
 // moving the camera.
 export async function reloadView() {
-  const v = await api.canvas(state.view.canvas.id);
+  const v = await api.canvas(state.view.canvas.id, { deferCache: true });
   if (v.error) return;
+  acceptCachedRead(v);
   state.view = v;
   render();
   updateSelectionChrome();

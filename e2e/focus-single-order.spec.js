@@ -381,7 +381,9 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
       const renamed = 'Pay December rent';
       // A task keeps its Done feedback when renamed and moved to another list.
       const updated = committed.map(task =>
-        task.id === rent.id ? { ...task, listId: 'i_bills', text: renamed } : task
+        task.id === rent.id
+          ? { ...task, listId: 'i_bills', text: renamed, movedFrom: rent.listId, movedAt: Date.now() }
+          : task
       );
       const refresh = page.getByRole('button', { name: 'Refresh' });
       const updatedWarning = page.getByText(`${renamed} — ${message}`);

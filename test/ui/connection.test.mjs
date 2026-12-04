@@ -344,10 +344,7 @@ it.each(['before', 'after'])('ignores a pre-outage read that fails %s the recove
   expect(status().textContent).toBe('');
 });
 
-it.each([
-  ['503', { status: 503 }],
-  ['cached response', { headers: { 'X-Mila-Cache': 'hit' } }],
-])('ignores an older %s after a fresh read while already online', async (_name, init) => {
+it('ignores an older 503 after a fresh read while already online', async () => {
   let finishRead;
   const oldRead = new Promise(resolve => (finishRead = resolve));
   const data = { lists: [] };
@@ -355,7 +352,7 @@ it.each([
 
   const pending = readJSON('/api/todos');
   await expect(readJSON('/api/todos')).resolves.toEqual(data);
-  finishRead(Response.json(data, init));
+  finishRead(Response.json(data, { status: 503 }));
   await expect(pending).resolves.toEqual(data);
   expect(status().textContent).toBe('');
 });

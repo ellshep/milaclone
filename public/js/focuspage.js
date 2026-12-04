@@ -100,14 +100,19 @@ function showOrderRefreshFailure() {
   renderMessage();
 }
 
-function currentDoneRow(row, previous) {
+function currentDoneRow(row) {
   const matches = tasks.filter(task => task.id === row.id);
   const exact = matches.find(task => task.listId === row.listId);
   if (exact) return exact;
   if (tasksTruncated) return row;
-  if (matches.length !== 1) return;
-  const prior = previous.filter(task => task.id === row.id);
-  if (prior.length === 1 && prior[0].listId === row.listId) return matches[0];
+  const moved = matches.filter(
+    task =>
+      task.movedFrom === row.listId &&
+      Number.isFinite(task.movedAt) &&
+      task.movedAt > (row.movedAt ?? 0) &&
+      (task.createdAt ?? null) === (row.createdAt ?? null)
+  );
+  if (moved.length === 1) return moved[0];
 }
 
 function showList(view, request, { batch, reconciling = false }) {
@@ -120,16 +125,15 @@ function showList(view, request, { batch, reconciling = false }) {
   lastListSuccess = request;
   if (request >= reconciliationRequest) reconciliationRequest = 0;
   if (!reconciliationRequest) deferredList = null;
-  const previous = tasksTruncated ? [] : tasks;
   tasks = view.tasks;
   tasksTruncated = view.counts?.open > tasks.length;
   for (const [id, row] of saving) {
-    if (row) saving.set(id, currentDoneRow(row, previous));
+    if (row) saving.set(id, currentDoneRow(row) ?? row);
   }
   const failed = [...doneFailures.values()];
   doneFailures.clear();
   for (const row of failed) {
-    const task = currentDoneRow(row, previous);
+    const task = currentDoneRow(row);
     if (task) doneFailures.set(ringKey(task), task);
   }
   appliedListRequest = request;
@@ -274,7 +278,10 @@ async function finish(li) {
   li.classList.remove('hinting');
   li.classList.add('charged');
   navigator.vibrate?.(20);
-  saving.set(id, tasks.find(task => ringKey(task) === key));
+  saving.set(
+    id,
+    tasks.find(task => ringKey(task) === key)
+  );
   if (orderWrites.size) markOverlappingOrders();
   writingDone++;
   const cheer = pause(CHEER_MS);
@@ -295,10 +302,11 @@ async function finish(li) {
     li.classList.add('done');
     await pause(FADE_MS);
   }
-  const failed = saving.get(id);
+  const row = saving.get(id);
   saving.delete(id);
   if (!ok) {
     li.classList.remove('charged');
+    const failed = row && currentDoneRow(row);
     if (failed) {
       const failedKey = ringKey(failed);
       doneFailures.set(failedKey, failed);

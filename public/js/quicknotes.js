@@ -7,6 +7,7 @@ import { autoGrow, colorVar, lucideEl, refreshIcons, toast, rid, daysUntil, dueI
 import { screenToWorld } from './viewport.js';
 import { createAt, defaultsFor } from './create.js';
 import { openCanvas } from './nav.js';
+import { acceptCachedRead } from './connection.js';
 
 /* =========================================================================
    Quick notes — the mobile task workspace layered over the canvas.
@@ -126,9 +127,10 @@ function normTask(t) {
 }
 
 async function load() {
-  const r = await api.todos();
+  const r = await api.todos({ deferCache: true });
   qn.rootCanvasId = r.rootCanvasId;
   if (saves.pending()) return; // a local edit is still in flight — keep ours
+  acceptCachedRead(r);
   qn.lists = (r.lists || []).map(l => ({
     id: l.id,
     canvasId: l.canvasId,
@@ -270,9 +272,10 @@ async function refreshBadge() {
     return;
   }
   try {
-    const r = await api.todos();
+    const r = await api.todos({ deferCache: true });
     const badge = el('phoneNotesBadge');
-    if (!badge) return;
+    if (!badge || qn.loaded) return;
+    acceptCachedRead(r);
     const n = (r.lists || []).length;
     badge.textContent = String(n);
     badge.hidden = n === 0;

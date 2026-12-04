@@ -219,6 +219,56 @@ test('Focus keeps a Done rejection on the originating row when task IDs repeat',
   await expect(page.getByText(message)).toHaveCount(0);
 });
 
+test('Focus clears a Done rejection when a different task with the same ID becomes visible', async ({ page }) => {
+  const studioRent = { ...rent, listId: 'i_studio', listTitle: 'Studio', text: 'Pay studio rent' };
+  let tasks = [rent, books];
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route(focusRead, route => route.fulfill({ json: { tasks, counts: { open: tasks.length } } }));
+  await page.route(`**/api/focus/${rent.id}/done`, route =>
+    route.fulfill({ status: 404, json: { error: 'Task not found' } })
+  );
+  await page.goto('/focus');
+  await page.getByRole('button', { name: `Hold to finish: ${rent.text}` }).evaluate(button => button.click());
+  const warning = page.getByText("Couldn't mark it done. Try again.");
+  await expect(warning).toBeVisible();
+
+  tasks = [studioRent, books];
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.locator('#three .title')).toHaveText([studioRent.text, books.text]);
+  await expect(warning).toHaveCount(0);
+});
+
+test('Focus shows a pending Done rejection after a newer snapshot brings back its row', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent, books], counts: { open: 2 } } }));
+  const rejecting = Promise.withResolvers();
+  await page.route(`**/api/focus/${rent.id}/done`, route => rejecting.resolve(route));
+  await page.goto('/focus');
+  const titles = page.locator('#three .title');
+  await expect(titles).toHaveText([rent.text, books.text]);
+
+  const reads = [Promise.withResolvers(), Promise.withResolvers()];
+  let nextRead = 0;
+  await page.route(focusRead, route => reads[nextRead++].resolve(route), { times: reads.length });
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await refresh.click();
+  const withoutRent = await reads[0].promise;
+  await refresh.click();
+  const withRent = await reads[1].promise;
+  await page.getByRole('button', { name: `Hold to finish: ${rent.text}` }).evaluate(button => button.click());
+  const done = await rejecting.promise;
+
+  await withoutRent.fulfill({ json: { tasks: [books], counts: { open: 1 } } });
+  await expect(titles).toHaveText([books.text]);
+  const reopened = { ...rent, text: 'Pay reopened rent', status: 'open', statusAt: Date.now() };
+  await withRent.fulfill({ json: { tasks: [reopened, books], counts: { open: 2 } } });
+  await expect(titles).toHaveText([reopened.text, books.text]);
+  await done.fulfill({ status: 404, json: { error: 'Task already done' } });
+
+  const row = page.locator('#three .task').filter({ hasText: reopened.text });
+  await expect(row.getByText("Couldn't mark it done. Try again.")).toBeVisible();
+});
+
 test('Focus ignores release of a canceled touch during a replacement Done hold', async ({ page }) => {
   await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent] } }));
   await page.route(`**/api/focus/${rent.id}/done`, route => route.fulfill({ json: { ok: true } }));

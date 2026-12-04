@@ -63,12 +63,15 @@ const navigating = [
 await Promise.all(navigating.map(m => import(`../../public/js/${m}.js`)));
 const bootFetches = fetch.mock.calls.length;
 const { openCanvas, reloadView, initNav } = await import('../../public/js/nav.js');
+const { api } = await import('../../public/js/api.js');
+const { isOffline, setOnline } = await import('../../public/js/connection.js');
 
 const crumbs = () => [...document.querySelectorAll('#crumbs .crumb')].map(c => c.textContent.trim());
 
 beforeEach(() => {
   held = {};
   fetch.mockClear();
+  setOnline();
   history.replaceState(null, '', '/');
   state.rootCanvasId = HOME.canvas.id;
   state.view = { canvas: null, items: [], breadcrumb: [] };
@@ -98,6 +101,28 @@ describe('openCanvas', () => {
     await first;
     expect(state.view.canvas.title).toBe('Home');
     expect(location.hash).toBe('#c_Mdw_eBugqEbl');
+  });
+
+  it.each(['accepted', 'superseded'])('shows the cache warning only for an accepted board (%s)', async outcome => {
+    const cached = Promise.withResolvers();
+    fetch.mockReturnValueOnce(cached.promise);
+    const opening = openCanvas(RECIPES.canvas.id);
+    if (outcome === 'superseded') await openCanvas(HOME.canvas.id);
+    else {
+      fetch.mockResolvedValueOnce(Response.json({ results: [] }));
+      await expect(api.search('recipes')).resolves.toEqual([]);
+    }
+    expect(isOffline()).toBe(false);
+
+    cached.resolve(Response.json(RECIPES, { headers: { 'X-Mila-Cache': 'hit' } }));
+    await opening;
+    const accepted = outcome === 'accepted';
+    expect(state.view.canvas.title).toBe(accepted ? 'Recipes' : 'Home');
+    expect(isOffline()).toBe(accepted);
+    if (accepted) {
+      await reloadView();
+      expect(isOffline()).toBe(false);
+    }
   });
 
   it('keeps a board the URL moved to while the fetch was in flight', async () => {

@@ -62,8 +62,8 @@ export const api = {
   root() {
     return readJSON('/api/root');
   },
-  async canvas(id) {
-    const view = await readJSON('/api/canvas/' + id);
+  async canvas(id, options) {
+    const view = await readJSON('/api/canvas/' + id, options);
     for (const item of view.items || []) if (item.type === 'todo') normalizeReadTasks(item.data);
     return view;
   },
@@ -75,8 +75,8 @@ export const api = {
       return [];
     }
   },
-  async todos() {
-    const view = await readJSON('/api/todos');
+  async todos(options) {
+    const view = await readJSON('/api/todos', options);
     for (const list of view.lists || []) normalizeReadTasks(list);
     return view;
   },
