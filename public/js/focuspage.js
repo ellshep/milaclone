@@ -46,7 +46,7 @@ let orderRefreshFailed = false;
 let listRequest = 0;
 let lastListSuccess = 0;
 let appliedListRequest = 0;
-const saving = new Set(); // Task IDs with a Done save or completion animation in flight.
+const saving = new Map();
 const holds = focusHolds({
   holdMs: HOLD_MS,
   tapMs: TAP_MS,
@@ -100,6 +100,16 @@ function showOrderRefreshFailure() {
   renderMessage();
 }
 
+function currentDoneRow(row, previous) {
+  const matches = tasks.filter(task => task.id === row.id);
+  const exact = matches.find(task => task.listId === row.listId);
+  if (exact) return exact;
+  if (tasksTruncated) return row;
+  if (matches.length !== 1) return;
+  const prior = previous.filter(task => task.id === row.id);
+  if (prior.length === 1 && prior[0].listId === row.listId) return matches[0];
+}
+
 function showList(view, request, { batch, reconciling = false }) {
   if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
@@ -110,14 +120,17 @@ function showList(view, request, { batch, reconciling = false }) {
   lastListSuccess = request;
   if (request >= reconciliationRequest) reconciliationRequest = 0;
   if (!reconciliationRequest) deferredList = null;
+  const previous = tasksTruncated ? [] : tasks;
   tasks = view.tasks;
   tasksTruncated = view.counts?.open > tasks.length;
-  if (doneFailures.size) {
-    for (const id of doneFailures.keys()) {
-      const task = tasks.find(task => task.id === id);
-      if (task) doneFailures.set(id, task.text);
-      else if (!tasksTruncated) doneFailures.delete(id);
-    }
+  for (const [id, row] of saving) {
+    if (row) saving.set(id, currentDoneRow(row, previous));
+  }
+  const failed = [...doneFailures.values()];
+  doneFailures.clear();
+  for (const row of failed) {
+    const task = currentDoneRow(row, previous);
+    if (task) doneFailures.set(ringKey(task), task);
   }
   appliedListRequest = request;
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
@@ -183,7 +196,7 @@ function render() {
   const m = mode();
   const focused = document.activeElement.closest(m === 'three' ? '#three .task' : '#list .row');
   // Replacing or hiding the captured grip ends the drag without dropping it.
-  const interruptedDrag = cancelDrag();
+  const interruptedDrag = m === 'three' ? cancelDrag() : renderList();
   const held = holds.size();
   if (m !== 'three') for (const li of threeEl.children) holds.clear(li);
   document.body.dataset.mode = m;
@@ -192,7 +205,7 @@ function render() {
   }
   threeEl.hidden = m !== 'three';
   listEl.hidden = m !== 'list';
-  resetBtn.hidden = true;
+  resetBtn.hidden = m !== 'list' || !tasks.some(task => task.tier === 'placed');
   const queued = tasks.length - 3;
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
@@ -207,27 +220,26 @@ function render() {
     });
   } else {
     deferredRingOrder = false;
-    renderList();
   }
-  if (focused && m === 'list') {
+  if (m === 'list' && focused && !focused.isConnected) {
     listEl.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`)?.focus({ preventScroll: true });
-  } else if (focused?.isConnected) focused.querySelector('.tab').focus({ preventScroll: true });
+  } else if (m === 'three' && focused?.isConnected) focused.querySelector('.tab').focus({ preventScroll: true });
   if (interruptedDrag || holds.size() < held) refreshAfterOverlappingWrites();
 }
 
 // ---- Three ---------------------------------------------------------------------
 
 function renderDoneFailures() {
-  const shown = mode() === 'three' ? tasks.slice(0, 3) : [];
+  const shown = mode() === 'three' ? tasks.slice(0, 3).map(ringKey) : [];
   doneErrorsEl.textContent = [...doneFailures]
-    .filter(([id]) => !shown.some(task => task.id === id))
-    .map(([, title]) => `${title} — ${DONE_REJECTED}`)
+    .filter(([key]) => !shown.includes(key))
+    .map(([, task]) => `${task.text} — ${DONE_REJECTED}`)
     .join(' ');
   doneErrorsEl.hidden = !doneErrorsEl.textContent;
 }
 
 function meta(task) {
-  if (doneFailures.has(task.id)) return el('p', 'meta due overdue', DONE_REJECTED);
+  if (doneFailures.has(ringKey(task))) return el('p', 'meta due overdue', DONE_REJECTED);
   const p = el('p', 'meta');
   const due = dueLabel(task);
   if (due) p.append(el('span', 'due ' + task.tier, due));
@@ -262,7 +274,7 @@ async function finish(li) {
   li.classList.remove('hinting');
   li.classList.add('charged');
   navigator.vibrate?.(20);
-  saving.add(id);
+  saving.set(id, tasks.find(task => ringKey(task) === key));
   if (orderWrites.size) markOverlappingOrders();
   writingDone++;
   const cheer = pause(CHEER_MS);
@@ -283,16 +295,18 @@ async function finish(li) {
     li.classList.add('done');
     await pause(FADE_MS);
   }
+  const failed = saving.get(id);
   saving.delete(id);
   if (!ok) {
     li.classList.remove('charged');
-    const task = tasks.find(t => ringKey(t) === key) ?? tasks.find(t => t.id === id);
-    if (task || loadFailed || tasksTruncated)
-      doneFailures.set(id, task?.text ?? li.querySelector('.title').textContent);
-    if (task) threeEl.querySelector(`[data-key="${CSS.escape(ringKey(task))}"] .meta`)?.replaceWith(meta(task));
+    if (failed) {
+      const failedKey = ringKey(failed);
+      doneFailures.set(failedKey, failed);
+      threeEl.querySelector(`[data-key="${CSS.escape(failedKey)}"] .meta`)?.replaceWith(meta(failed));
+    }
     renderDoneFailures();
   } else {
-    doneFailures.delete(id);
+    for (const [key, task] of doneFailures) if (task.id === id) doneFailures.delete(key);
     tasks = tasks.filter(t => t.id !== id);
     render();
   }
@@ -304,10 +318,21 @@ async function finish(li) {
 const GRIP =
   '<svg viewBox="0 0 10 16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="2" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="14" r="1.5"/></g></svg>';
 
-const where = task => (task.boardTitle ? `${task.listTitle} in ${task.boardTitle}` : task.listTitle);
+let renderedList = '';
 
 function renderList() {
-  const rows = tasks.map((task, i) => {
+  const presentation = tasks.map(task => ({
+    id: task.id,
+    listId: task.listId,
+    tier: task.tier,
+    text: task.text,
+    due: dueLabel(task),
+    where: task.boardTitle ? `${task.listTitle} in ${task.boardTitle}` : task.listTitle,
+  }));
+  const signature = JSON.stringify(presentation);
+  if (signature === renderedList) return;
+  const interruptedDrag = cancelDrag();
+  const rows = presentation.map((task, i) => {
     const li = el('li', 'row ' + task.tier);
     li.dataset.id = task.id;
     if (i === 2) li.classList.add('cut');
@@ -319,16 +344,16 @@ function renderList() {
       grip.innerHTML = GRIP;
     }
     const sub = el('p', 'row-meta');
-    const due = dueLabel(task);
-    if (due) sub.append(el('span', 'due ' + task.tier, due));
-    sub.append(el('span', 'where', where(task)));
+    if (task.due) sub.append(el('span', 'due ' + task.tier, task.due));
+    sub.append(el('span', 'where', task.where));
     const text = el('div', 'row-text');
     text.append(el('span', 'row-title', task.text), sub);
     li.append(grip, text);
     return li;
   });
   listEl.replaceChildren(...rows);
-  resetBtn.hidden = !tasks.some(t => t.tier === 'placed');
+  renderedList = signature;
+  return interruptedDrag;
 }
 
 async function saveOrder(ids) {

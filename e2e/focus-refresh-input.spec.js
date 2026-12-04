@@ -10,6 +10,7 @@ const {
   rent,
   milk,
   unavailable,
+  holdResponseBodies,
   captureDoneRequests,
 } = require('./focus-response-fixtures');
 
@@ -79,6 +80,41 @@ test('Focus defers swapping two captured Done rings until their holds end', asyn
   expect(doneRequests).toEqual([]);
 });
 
+test('Focus saves the active drag after Refresh returns the same List rows', async ({ page }) => {
+  const initial = [books, rent, milk];
+  const reordered = [{ ...milk, tier: 'placed' }, books, rent];
+  const writes = [];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: initial } }));
+  await page.route('**' + orderWrite, route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { tasks: reordered } });
+  });
+  await page.goto('/focus#list');
+  const titles = page.locator('#list .row-title');
+  await expect(titles).toHaveText(initial.map(task => task.text));
+
+  const [body] = await holdResponseBodies(page, '/api/focus?limit=all');
+  const refreshed = [books, { ...rent, note: 'Call first' }, milk];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: refreshed } }), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await body.reading;
+  const row = task => page.getByRole('listitem').filter({ hasText: task.text });
+  const grip = await row(milk).locator('.grip').boundingBox();
+  const target = await row(books).boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + 4);
+  await expect(row(books)).toHaveClass(/drop-before/);
+
+  body.release();
+  await body.settled;
+  await expect(row(milk)).toHaveClass(/dragging/);
+  await expect(row(books)).toHaveClass(/drop-before/);
+  await page.mouse.up();
+  await expect(titles).toHaveText(reordered.map(task => task.text));
+  expect(writes).toEqual([{ ids: [milk.id, books.id] }]);
+});
+
 test('Focus ignores a canceled touch when another touch is dragging', async ({ page }) => {
   const initial = [books, rent, milk];
   const refreshed = [books, milk, rent];
@@ -141,6 +177,46 @@ test('Focus removes both Done rings when a refresh removes tasks with the same I
   tasks = [milk];
   await page.getByRole('button', { name: 'Refresh' }).click();
   await expect(titles).toHaveText([milk.text]);
+});
+
+test('Focus keeps a Done rejection on the originating row when task IDs repeat', async ({ page }) => {
+  const studioRent = { ...rent, listId: 'i_studio', listTitle: 'Studio', text: 'Pay studio rent' };
+  const renamed = { ...studioRent, text: 'Pay December studio rent' };
+  let tasks = [rent, studioRent, books];
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route(focusRead, route => route.fulfill({ json: { tasks, counts: { open: tasks.length } } }));
+  const rejecting = Promise.withResolvers();
+  await page.route(`**/api/focus/${rent.id}/done`, route => rejecting.resolve(route));
+  await page.goto('/focus');
+  const titles = page.locator('#three .title');
+  await expect(titles).toHaveText([rent.text, studioRent.text, books.text]);
+
+  const refreshing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await refresh.click();
+  const read = await refreshing.promise;
+  await page.getByRole('button', { name: `Hold to finish: ${studioRent.text}` }).evaluate(button => button.click());
+  const done = await rejecting.promise;
+  await read.fulfill({ json: { tasks: [rent, renamed, books], counts: { open: 3 } } });
+  await expect(titles).toHaveText([rent.text, renamed.text, books.text]);
+  await done.fulfill({ status: 409, json: { error: 'Done rejected' } });
+
+  const message = "Couldn't mark it done. Try again.";
+  const ring = task => page.locator('#three .task').filter({ has: page.getByText(task.text, { exact: true }) });
+  await expect(ring(renamed).getByText(message)).toBeVisible();
+  await expect(ring(rent).getByText(message)).toHaveCount(0);
+  tasks = [rent, books, milk, renamed];
+  await refresh.click();
+  await expect(titles).toHaveText([rent.text, books.text, milk.text]);
+  const namedWarning = page.getByText(`${renamed.text} — ${message}`);
+  await expect(namedWarning).toBeVisible();
+  await expect(ring(rent).getByText(message)).toHaveCount(0);
+
+  tasks = [rent, books];
+  await refresh.click();
+  await expect(titles).toHaveText([rent.text, books.text]);
+  await expect(page.getByText(message)).toHaveCount(0);
 });
 
 test('Focus ignores release of a canceled touch during a replacement Done hold', async ({ page }) => {
