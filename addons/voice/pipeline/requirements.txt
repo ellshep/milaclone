@@ -3,8 +3,8 @@ anthropic==2.10.0
 fastapi==0.163.2
 httpx2==2.16.2
 httpx==0.28.1
-# OpenTelemetry API 1.46 makes get_logger arguments keyword-only; the
-# pinned Anthropic and FastAPI releases still pass them positionally.
+# FastAPI 0.163.2 passes optional get_logger arguments positionally during request
+# handling. OpenTelemetry API 1.46 makes those arguments keyword-only.
 opentelemetry-api==1.45.3
 pydantic==2.14.3
 python-multipart==0.0.34
