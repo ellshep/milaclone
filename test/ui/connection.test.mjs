@@ -183,6 +183,25 @@ it.each(['before', 'after'])('recovers when a parallel Focus read fails %s the h
   expect(status().textContent).toMatch(/^Offline/);
 });
 
+// #243: a successful probe can clear a later outage if its headers arrive during it.
+it('accepts fresh health headers after an intervening recovery and failure', async () => {
+  const probe = Promise.withResolvers();
+  const error = new TypeError('Failed to fetch');
+  vi.spyOn(globalThis, 'fetch')
+    .mockReturnValueOnce(probe.promise)
+    .mockResolvedValueOnce(Response.json({ rootCanvasId: 'home' }))
+    .mockRejectedValueOnce(error);
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('online'));
+  await readJSON('/api/root');
+  expect(status().textContent).toBe('');
+  await expect(readJSON('/api/search?q=library')).rejects.toBe(error);
+  expect(status().textContent).toMatch(/^Offline/);
+
+  probe.resolve(Response.json({ ok: true }));
+  await vi.waitFor(() => expect(status().textContent).toBe(''));
+});
+
 // #243: a health response must not erase a request failure newer than its headers.
 it.each(['before', 'after'])('keeps a newer outage that reports %s the health body finishes', async order => {
   let body;

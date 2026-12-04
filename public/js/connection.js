@@ -12,8 +12,9 @@ banner.id = 'offline-banner';
 document.body.prepend(banner);
 
 let sequence = 0;
-// A browser disconnect or a confirmed recovery invalidates older responses.
-// Failed requests in the same outage must not veto a successful health probe.
+// A browser disconnect invalidates probes already in flight. A completed probe
+// can supersede ordinary responses that started before its successful headers.
+let disconnectedEpoch = 0;
 let confirmedEpoch = 0;
 let failedEpoch = 0;
 
@@ -33,7 +34,8 @@ function showStatus(text) {
 
 export function setOffline(epoch) {
   if (epoch === undefined) {
-    confirmedEpoch = connectionEpoch(); // browser offline event
+    disconnectedEpoch = connectionEpoch();
+    confirmedEpoch = disconnectedEpoch;
   } else {
     if (epoch <= confirmedEpoch) return;
     failedEpoch = Math.max(failedEpoch, epoch);
@@ -76,7 +78,7 @@ async function checkConnection() {
       // The headers prove reachability only for requests already in flight here.
       const cutoff = sequence;
       await response.json();
-      if (epoch >= confirmedEpoch && cutoff >= failedEpoch) confirmRecovery(cutoff);
+      if (epoch >= disconnectedEpoch) setOnline(cutoff);
     }
   } catch {
     // Still unreachable. Try again only on the next browser event.
