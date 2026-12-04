@@ -117,30 +117,59 @@ it.each([false, true])('a truncated read reports the outage whether already offl
   expect(status().textContent).toBe('');
 });
 
-it.each([
+const strictReads = [
   ['/api/focus?limit=all', () => readJSON('/api/focus?limit=all', { requireOk: true })],
   ['/api/trash', () => api.trash()],
-])('requires complete JSON for recovery from a non-OK read of %s', async (path, read) => {
+];
+
+it.each(strictReads)('requires complete JSON for recovery from a non-OK read of %s', async (path, read) => {
   let stream;
   const body = new ReadableStream({ start: controller => (stream = controller) });
   const fetch = vi
     .spyOn(globalThis, 'fetch')
     .mockResolvedValueOnce(new Response(null, { status: 408 }))
     .mockResolvedValueOnce(new Response('{', { status: 408 }))
+    .mockResolvedValueOnce(new Response(null, { status: 408 }))
+    .mockResolvedValueOnce(new Response('{', { status: 408 }))
     .mockResolvedValueOnce(new Response(body, { status: 408 }));
-  setOffline();
-
-  await expect(read()).resolves.toBeNull();
-  expect(isOffline()).toBe(true);
-  await expect(read()).resolves.toBeNull();
-  expect(isOffline()).toBe(true);
+  for (const offline of [false, true]) {
+    if (offline) setOffline();
+    for (let i = 0; i < 2; i++) {
+      await expect(read()).resolves.toBeNull();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(isOffline()).toBe(offline);
+    }
+  }
   // A strict caller handles the rejection before the error body arrives.
   await expect(read()).resolves.toBeNull();
   expect(isOffline()).toBe(true);
   stream.enqueue(new TextEncoder().encode('{"error":"Request timeout"}'));
   stream.close();
   await vi.waitFor(() => expect(isOffline()).toBe(false));
-  expect(fetch.mock.calls).toEqual([[path], [path], [path]]);
+  expect(fetch.mock.calls).toEqual(Array.from({ length: 5 }, () => [path]));
+});
+
+it.each(strictReads)('an interrupted non-OK body from %s blocks older recovery', async (_path, read) => {
+  const probeBody = Promise.withResolvers();
+  const probe = Response.json({ ok: true });
+  const json = vi.spyOn(probe, 'json').mockReturnValue(probeBody.promise);
+  let stream;
+  const body = new ReadableStream({ start: controller => (stream = controller) });
+  vi.spyOn(globalThis, 'fetch')
+    .mockResolvedValueOnce(probe)
+    .mockResolvedValueOnce(new Response(body, { status: 408 }));
+  window.dispatchEvent(new Event('offline'));
+  window.dispatchEvent(new Event('online'));
+  await Promise.resolve();
+  expect(json).toHaveBeenCalledOnce();
+
+  await expect(read()).resolves.toBeNull();
+  stream.enqueue(new TextEncoder().encode('{"error":'));
+  stream.error(new TypeError('Response body interrupted'));
+  await new Promise(resolve => setImmediate(resolve));
+  probeBody.resolve({ ok: true });
+  await probeBody.promise;
+  expect(status().textContent).toMatch(/^Offline/);
 });
 
 it('keeps the banner when a health check and a read complete after a second offline event', async () => {

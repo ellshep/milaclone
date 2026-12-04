@@ -170,28 +170,40 @@ const books = { id: 'return-books', text: 'Return library books', listTitle: 'Li
 const rent = { id: 'pay-rent', text: 'Pay rent', listTitle: 'Home', tier: 'queue' };
 const milk = { id: 'buy-milk', text: 'Buy milk', listTitle: 'Home', tier: 'queue' };
 
-async function holdResponseBody(page, path) {
-  const reading = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  await page.exposeFunction('holdFocusResponse', () => {
-    reading.resolve();
-    return release.promise;
+async function holdResponseBodies(page, path, count = 1) {
+  const bodies = Array.from({ length: count }, () => ({
+    reading: Promise.withResolvers(),
+    release: Promise.withResolvers(),
+    parsed: Promise.withResolvers(),
+  }));
+  await page.exposeFunction('holdFocusResponse', index => {
+    bodies[index].reading.resolve();
+    return bodies[index].release.promise;
   });
+  await page.exposeFunction('focusBodyParsed', index => bodies[index].parsed.resolve());
   await page.evaluate(path => {
     const fetch = window.fetch.bind(window);
+    let nextBody = 0;
     window.fetch = async (url, init) => {
       const response = await fetch(url, init);
       if (url === path && response.ok) {
         const json = response.json.bind(response);
         response.json = async () => {
-          await window.holdFocusResponse();
-          return json();
+          const index = nextBody++;
+          await window.holdFocusResponse(index);
+          const view = await json();
+          requestAnimationFrame(() => window.focusBodyParsed(index));
+          return view;
         };
       }
       return response;
     };
   }, path);
-  return { reading: reading.promise, release: release.resolve };
+  return bodies.map(({ reading, release, parsed }) => ({
+    reading: reading.promise,
+    release: release.resolve,
+    parsed: parsed.promise,
+  }));
 }
 
 test('a refresh started during an order response body keeps the committed list if it fails', async ({ page }) => {
@@ -200,7 +212,7 @@ test('a refresh started during an order response body keeps the committed list i
   await page.goto('/focus#list');
   const reset = page.getByRole('button', { name: 'Reset order' });
   await expect(reset).toBeVisible();
-  const body = await holdResponseBody(page, orderWrite);
+  const [body] = await holdResponseBodies(page, orderWrite);
   await reset.click();
   await body.reading;
 
@@ -217,25 +229,40 @@ test('a refresh started during an order response body keeps the committed list i
 });
 
 test('Focus rereads once overlapping order writes have headers even while their bodies stall', async ({ page }) => {
-  const committed = [rent, milk, { ...books, tier: 'queue' }];
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent, milk] } }));
+  const unplacedBooks = { ...books, tier: 'queue' };
+  const resetOrder = [milk, rent, unplacedBooks];
+  const reorder = [{ ...milk, tier: 'placed' }, books, rent];
+  const committed = [{ ...rent, tier: 'placed' }, milk, unplacedBooks];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, milk, rent] } }));
   await page.route('**' + orderWrite, route => {
     const { ids } = route.request().postDataJSON();
-    return route.fulfill({ json: { tasks: ids.length ? committed : [milk, rent, books] } });
+    if (!ids.length) return route.fulfill({ json: { tasks: resetOrder } });
+    expect(ids).toEqual([milk.id, books.id]);
+    return route.fulfill({ json: { tasks: reorder } });
   });
   await page.goto('/focus#list');
   const reset = page.getByRole('button', { name: 'Reset order' });
   await expect(reset).toBeVisible();
-  const body = await holdResponseBody(page, orderWrite);
+  const [resetBody, reorderBody] = await holdResponseBodies(page, orderWrite, 2);
   const reread = Promise.withResolvers();
   await page.route(focusRead, route => reread.resolve(route));
 
   await reset.click();
-  await body.reading;
-  await page.locator('#list .row', { hasText: rent.text }).press('Alt+ArrowUp');
+  await resetBody.reading;
+  await page.locator('#list .row', { hasText: milk.text }).press('Alt+ArrowUp');
+  await reorderBody.reading;
   await (await reread.promise).fulfill({ json: { tasks: committed } });
-  await expect(page.locator('#list .row-title')).toHaveText([rent.text, milk.text, books.text]);
-  body.release();
+  const expectCommittedOrder = async () => {
+    await expect(page.locator('#list .row-title')).toHaveText([rent.text, milk.text, books.text]);
+    await expect(page.locator('#list .row.placed .row-title')).toHaveText([rent.text]);
+    await expect(reset).toBeVisible();
+  };
+  await expectCommittedOrder();
+  for (const body of [reorderBody, resetBody]) {
+    body.release();
+    await body.parsed;
+    await expectCommittedOrder();
+  }
 });
 
 test('a failed Focus refresh preserves the remaining task while Done is pending', async ({ page }) => {
@@ -305,6 +332,36 @@ test('a successful Focus reconciliation clears a prior batch’s order rejection
   await expect(rejection).toBeHidden();
 });
 
+for (const when of ['pending', 'accepted']) {
+  test(`Focus handles a delayed Reset rejection with a newer ${when} reorder`, async ({ page }) => {
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
+    const [fallback] = await holdResponseBodies(page, '/api/focus?limit=all');
+    const reordering = Promise.withResolvers();
+    await page.route('**' + orderWrite, route => {
+      if (route.request().postDataJSON().ids.length) return reordering.resolve(route);
+      return route.fulfill({ status: 400, json: { error: 'Invalid order' } });
+    });
+
+    await reset.click();
+    await fallback.reading;
+    await page.locator('#list .row', { hasText: rent.text }).press('Alt+ArrowUp');
+    const write = await reordering.promise;
+    const rejection = page.getByText("Couldn't save the new order. Try again.");
+    if (when === 'pending') {
+      fallback.release();
+      await expect(rejection).toBeVisible();
+    }
+    await write.fulfill({ json: { tasks: [{ ...rent, tier: 'placed' }, books] } });
+    await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
+    if (when === 'accepted') fallback.release();
+    await fallback.parsed;
+    await expect(rejection).toBeHidden();
+  });
+}
+
 test('a rejected Focus reorder reloads even while an earlier reconciliation is pending', async ({ page }) => {
   const listed = [books, rent, milk];
   const committed = [milk, { ...books, tier: 'queue' }, rent];
@@ -354,7 +411,7 @@ for (const when of ['during overlapping writes', 'during their reconciliation'])
     await page.goto('/focus#list');
     const reset = page.getByRole('button', { name: 'Reset order' });
     await expect(reset).toBeVisible();
-    const body = await holdResponseBody(page, donePath);
+    const [body] = await holdResponseBodies(page, donePath);
 
     const resetting = Promise.withResolvers();
     await page.route('**' + orderWrite, route => {

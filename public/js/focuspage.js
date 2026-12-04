@@ -43,7 +43,9 @@ const holds = new Map(); // task id → { at, timer } while its ring is held dow
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 let writingDone = 0;
 const orderWrites = new Set();
-let orderBatch;
+let orderBatch = 0;
+let acceptedOrderBatch = 0;
+let rejectedOrderBatch = -1;
 let reconcileOrder = false;
 let reconciliationRequest = 0;
 let deferredList = null;
@@ -63,12 +65,12 @@ function showMessage(text) {
   emptyEl.hidden = !text;
 }
 
-function showList(view, request, reconciling = false) {
+function showList(view, request, { batch = 0, reconciling = false } = {}) {
   if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
   lastListSuccess = request;
   if (reconciling && busyForReconciliation()) {
-    deferredList = { view, request };
+    deferredList = { view, request, batch };
     return;
   }
   if (request >= reconciliationRequest) {
@@ -77,18 +79,19 @@ function showList(view, request, reconciling = false) {
   }
   tasks = view.tasks;
   loadFailed = false;
+  acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   render({ preserveActions: reconciling });
 }
 
 async function load({ reconciling = false } = {}) {
   if (holds.size || saving) return;
   const request = ++listRequest;
+  const batch = reconciling ? orderBatch : 0;
   const pendingOrders = [...orderWrites];
   const pendingReconciliation = reconcileOrder || reconciliationRequest !== 0;
   if (reconciling) reconciliationRequest = request;
   try {
-    const view = await readJSON('/api/focus?limit=all', { requireOk: true });
-    showList(view, request, reconciling);
+    showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
     if (request < lastListSuccess) return;
     if (reconciling) {
@@ -117,9 +120,9 @@ function refreshAfterOverlappingWrites() {
     deferredList = null;
     void load({ reconciling: true });
   } else if (deferredList) {
-    const { view, request } = deferredList;
+    const { view, request, batch } = deferredList;
     deferredList = null;
-    showList(view, request, true);
+    showList(view, request, { batch, reconciling: true });
   }
 }
 
@@ -137,7 +140,7 @@ function render({ preserveActions = false } = {}) {
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed);
-  if (preserveActions && orderBatch?.rejected) showMessage(ORDER_REJECTED);
+  if (preserveActions && rejectedOrderBatch === acceptedOrderBatch) showMessage(ORDER_REJECTED);
   else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
   else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
   if (m === 'three') renderThree(preserveActions);
@@ -320,13 +323,12 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
-  if (!orderWrites.size && !reconcileOrder) orderBatch = { rejected: false };
+  if (!orderWrites.size && !reconcileOrder) orderBatch++;
   const batch = orderBatch;
   if (orderWrites.size || writingDone) markOverlappingOrders();
   const write = { committed: false };
   orderWrites.add(write);
   const epoch = connectionEpoch();
-  let rejected = false;
   try {
     const r = await fetch('/api/focus/order', {
       method: 'PUT',
@@ -348,23 +350,22 @@ async function saveOrder(ids) {
     }
     const view = await body;
     if (!orderWrites.has(write)) return false;
-    showList(view, listCutoff);
+    showList(view, listCutoff, { batch });
+    return true;
   } catch {
-    if (!orderWrites.has(write)) return false;
-    rejected = true;
+    if (!orderWrites.delete(write)) return false;
+    // A read started before this rejection cannot replace its recovery read.
+    if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
+    else await load();
+    if (batch >= acceptedOrderBatch) {
+      rejectedOrderBatch = Math.max(rejectedOrderBatch, batch);
+      showMessage(ORDER_REJECTED);
+    }
+    refreshAfterOverlappingWrites();
+    return true;
   } finally {
-    if (orderWrites.delete(write) && !rejected) refreshAfterOverlappingWrites();
+    if (orderWrites.delete(write)) refreshAfterOverlappingWrites();
   }
-  if (!rejected) return true;
-  // A read started before this rejection cannot replace its recovery read.
-  if (reconcileOrder || reconciliationRequest) reconcileOrder = true;
-  else await load();
-  if (batch === orderBatch) {
-    batch.rejected = true;
-    showMessage(ORDER_REJECTED);
-  }
-  refreshAfterOverlappingWrites();
-  return true;
 }
 
 // Dragging, with pointer events so a finger works as well as a mouse. The row
