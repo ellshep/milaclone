@@ -76,12 +76,37 @@ test('an interrupted committed Focus order keeps the list when its fallback fail
   const reset = page.getByRole('button', { name: 'Reset order' });
   await expect(reset).toBeVisible();
 
+  const fallback = Promise.withResolvers();
+  const refreshing = Promise.withResolvers();
+  const refreshHandled = Promise.withResolvers();
+  await page.exposeFunction('focusRefreshHandled', refreshHandled.resolve);
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const response = await fetch(...args);
+      if (response.headers.has('X-Test-Refresh')) requestAnimationFrame(() => window.focusRefreshHandled());
+      return response;
+    };
+  });
   await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
-  await page.route(focusRead, route => route.fulfill({ status: 503, json: { error: 'Service unavailable' } }));
+  await page.route(focusRead, route => fallback.resolve(route), { times: 1 });
   await reset.click();
+  const recovery = await fallback.promise;
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const refresh = await refreshing.promise;
 
-  await expect(page.getByText("Couldn't save the new order. Try again.")).toBeVisible();
-  await expect(page.locator('#list .row-title')).toHaveText([books.text, rent.text]);
+  const unavailable = { status: 503, json: { error: 'Service unavailable' } };
+  await recovery.fulfill(unavailable);
+  const rejection = page.getByText("Couldn't save the new order. Try again.");
+  const titles = page.locator('#list .row-title');
+  await expect(rejection).toBeVisible();
+  await expect(titles).toHaveText([books.text, rent.text]);
+
+  await refresh.fulfill({ ...unavailable, headers: { 'X-Test-Refresh': 'handled' } });
+  await refreshHandled.promise;
+  await expect(rejection).toBeVisible();
+  await expect(titles).toHaveText([books.text, rent.text]);
 });
 
 test('Focus rereads once overlapping order writes have headers even while their bodies stall', async ({ page }) => {

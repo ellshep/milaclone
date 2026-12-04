@@ -92,7 +92,7 @@ async function load({ reconciling = false, preserveList = false } = {}) {
   // A read can supersede the body of an order already confirmed at its headers.
   const batch = reconciling ? orderBatch : committedOrderBatch;
   const pendingOrders = [...orderWrites];
-  preserveList ||= reconcileOrder || reconciliationRequest !== 0;
+  preserveList ||= reconcileOrder || reconciliationRequest !== 0 || batch > acceptedOrderBatch;
   if (reconciling) reconciliationRequest = request;
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
