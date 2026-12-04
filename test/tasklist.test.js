@@ -68,6 +68,13 @@ test('a save from before #124 cannot put the discarded move fields back on a tas
   ]);
 });
 
+test('#124 move normalization preserves known history and drops malformed fields', () => {
+  const partial = { from: 'i_inbox', at: '1700000000000', by: 'api', reason: [], extra: 'ignored' };
+  assert.deepEqual(normTask({ moved: partial }).moved, { from: 'i_inbox', at: null, by: 'api', reason: null });
+  assert.equal(normTask({ moved: { from: 1, at: false, by: {}, reason: [] } }).moved, null);
+  assert.equal(normTask({ moved: ['api'] }).moved, null);
+});
+
 test('isBlank is true for placeholder rows and junk', () => {
   assert.equal(isBlank({ text: 'Milk' }), false);
   assert.equal(isBlank({ text: '   ' }), true);
@@ -116,6 +123,13 @@ test('merge: a real change to a default value still wins', () => {
   const server = [{ id: 'a', text: 'Milk', starred: true }];
   const [t] = merge(base, server, [{ id: 'a', text: 'Milk', starred: false }]);
   assert.equal(t.starred, false);
+});
+
+test('#124 move normalization leaves a non-todo checklist field alone', () => {
+  const base = [{ id: 'a', text: 'Milk', moved: false }];
+  const server = [{ ...base[0], text: 'Oat milk' }];
+  const mine = [{ ...base[0], moved: true }];
+  assert.deepEqual(merge(base, server, mine, false), [{ ...server[0], moved: true }]);
 });
 
 test('merge: adds and deletes on both sides survive, unknown fields are kept', () => {

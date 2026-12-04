@@ -252,12 +252,13 @@ router.put(
         const dest = targetList(cards, m.listId);
         const card = cards.find(c => tasksOf(c).some(t => t.id === m.id));
         const task = card && tasksOf(card).find(t => t.id === m.id);
+        const by = normTask(task).moved?.by;
         const why = !card
           ? 'no list has it any more'
           : card.id !== inbox
             ? 'it left the Inbox before the move'
-            : task.moved?.by && task.moved.by !== 'ranker'
-              ? `it was moved back by ${task.moved.by}`
+            : by && by !== 'ranker'
+              ? `it was moved back by ${by}`
               : card === dest
                 ? 'it is in that list already'
                 : null;
@@ -307,7 +308,6 @@ router.patch(
       move = { listId: b.listId, by: cleanSource(b.movedBy, 'movedBy'), reason: b.moveReason?.trim() || null };
     }
     if (!Object.keys(patch).length && !status && !move) bad('nothing to update');
-
     const out = db.transaction(() => {
       let dest = null;
       if (move) dest = targetList(todoCards(), move.listId);

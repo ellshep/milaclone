@@ -12,7 +12,7 @@ const read = (db, id) => db.prepare('SELECT data, trashedBy FROM items WHERE id 
 
 // #124: on boot, fold the four old keys in both live and trashed lists.
 // Leave tasks without those keys alone and back up only on a boot that rewrites rows.
-test('boot groups last moves in live and trashed lists once, with a pre-move snapshot', t => {
+test('#124 boot keeps the latest move in live and trashed lists, with a pre-move snapshot', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'milaclone-moves-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const dbPath = path.join(dir, 'board.db');
@@ -53,6 +53,13 @@ test('boot groups last moves in live and trashed lists once, with a pre-move sna
     movedBy: 'api',
     moveReason: null,
   };
+  const rankerMove = { from: 'i_inbox', at, by: 'ranker', reason: 'Post office' };
+  const mixed = [
+    { id: 't_newer', moved: rankerMove, movedFrom: 'i_errands', movedAt: at + 1, movedBy: 'api' },
+    { id: 't_older', moved: rankerMove, movedFrom: 'i_errands', movedAt: at - 1, movedBy: 'api' },
+    { id: 't_tied', moved: rankerMove, movedFrom: 'i_errands', movedAt: at, movedBy: 'api' },
+    { id: 't_partial', moved: null, movedFrom: 'i_errands', movedBy: 'api' },
+  ];
 
   boot();
   assert.deepEqual(snapshots(), [], 'a fresh database needs no snapshot');
@@ -62,6 +69,7 @@ test('boot groups last moves in live and trashed lists once, with a pre-move sna
   insert.run('i_errands', JSON.stringify({ title: 'Errands', tasks: [old, untouched, legacyNulls] }), at, null);
   insert.run('i_garden', JSON.stringify({ title: 'Garden', tasks: [trashed] }), at, 'i_garden');
   insert.run('i_library', JSON.stringify({ title: 'Library', tasks: [existing] }, null, 2), at, null);
+  insert.run('i_inbox', JSON.stringify({ title: 'Inbox', tasks: mixed }), at, null);
   const library = read(seed, 'i_library');
   seed.close();
 
@@ -73,6 +81,7 @@ test('boot groups last moves in live and trashed lists once, with a pre-move sna
   try {
     assert.deepEqual(JSON.parse(read(backup, 'i_errands').data).tasks, [old, untouched, legacyNulls]);
     assert.deepEqual(JSON.parse(read(backup, 'i_garden').data).tasks, [trashed]);
+    assert.deepEqual(JSON.parse(read(backup, 'i_inbox').data).tasks, mixed);
   } finally {
     backup.close();
   }
@@ -104,6 +113,12 @@ test('boot groups last moves in live and trashed lists once, with a pre-move sna
       },
     ]);
     assert.deepEqual(read(db, 'i_library'), library, 'a list without old keys is not rewritten');
+    assert.deepEqual(JSON.parse(read(db, 'i_inbox').data).tasks, [
+      { id: 't_newer', moved: { from: 'i_errands', at: at + 1, by: 'api', reason: null } },
+      { id: 't_older', moved: rankerMove },
+      { id: 't_tied', moved: rankerMove },
+      { id: 't_partial', moved: { from: 'i_errands', at: null, by: 'api', reason: null } },
+    ]);
   } finally {
     db.close();
   }

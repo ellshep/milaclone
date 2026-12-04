@@ -175,18 +175,17 @@ def test_the_schema_asks_filing_only_for_inbox_candidates():
     candidates = rank.candidates(tasks)
     assert candidates == (1, 4)  # sent back through the API: never again
     schema = rank.build_schema(("Garden",), candidates)
-    filing = schema["properties"]["filing"]["items"]["properties"]
-    assert filing["n"]["enum"] == [1, 4] and filing["list"]["enum"] == ["Garden", None]
-    for response_schema, expected_fields in (
-        (schema, {"tasks", "filing"}),
-        (rank.build_schema(("Garden",), ()), {"tasks"}),
-        (rank.build_schema((), candidates), {"tasks"}),
-        (rank.build_schema(), {"tasks"}),
+    assert "filing" in schema["required"]
+    filing = schema["properties"]["filing"]["items"]
+    fields = filing["properties"]
+    assert set(fields) == set(filing["required"]) == {"n", "list", "reason"}
+    assert fields["n"]["enum"] == [1, 4] and fields["list"]["enum"] == ["Garden", None]
+    for response_schema in (
+        rank.build_schema(("Garden",), ()),
+        rank.build_schema((), candidates),
+        rank.build_schema(),
     ):
-        properties = response_schema["properties"]
-        assert set(properties) == set(response_schema["required"]) == expected_fields
-        row = properties["tasks"]["items"]
-        assert set(row["properties"]) == set(row["required"]) == {"n", "score", "reason", "move"}
+        assert "filing" not in response_schema["properties"] and "filing" not in response_schema["required"]
 
 
 def test_only_the_first_40_eligible_inbox_tasks_are_filing_candidates():

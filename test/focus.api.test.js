@@ -370,6 +370,12 @@ test('M3.3 nightly filing writes grouped move history (#124) and respects moves 
   await json('PATCH', '/api/tasks/' + b.id, { listId: other.id }, TOKEN);
   const fileA = { id: a.id, listId: errands.id, reason: 'x' };
   await json('PATCH', '/api/tasks/' + a.id, { listId: inboxId }, TOKEN); // the owner sends a back
+  const inbox = (await json('GET', '/api/todos')).body.lists.find(l => l.id === inboxId);
+  const edited = await json('PATCH', '/api/item/' + inboxId, {
+    data: { tasks: inbox.tasks.map(task => (task.id === a.id ? { ...task, moved: true } : task)) },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.data.tasks.find(task => task.id === a.id).moved.by, 'api');
   const stale = await put({ ranks: [], moves: [{ id: b.id, listId: errands.id, reason: 'x' }, fileA] });
   assert.deepEqual(stale.body.movesSkipped, [
     { id: b.id, reason: 'it left the Inbox before the move' },
@@ -378,4 +384,34 @@ test('M3.3 nightly filing writes grouped move history (#124) and respects moves 
   assert.equal(stale.body.moved, 0);
   const now = (await json('GET', '/api/focus?limit=all')).body.tasks;
   assert.deepEqual([now.find(x => x.id === a.id).listId, now.find(x => x.id === b.id).listId], [inboxId, other.id]);
+});
+
+test('#124 board edits expose safe move history to the nightly filer', async () => {
+  const { rootCanvasId } = (await json('GET', '/api/root')).body;
+  const filing = await todo(rootCanvasId, 'Filing', [{ text: 'Spares', moved: true }], { labels: ['Filing'] });
+  assert.equal(Object.hasOwn(filing.data.tasks[0], 'moved'), false);
+  const added = await json('POST', '/api/tasks', { title: 'Buy a spare bolt' }, TOKEN);
+  const { id, listId } = added.body.task;
+  const readInbox = async () => (await json('GET', '/api/todos')).body.lists.find(l => l.id === listId).tasks;
+  const baseTasks = await readInbox();
+  assert.equal(baseTasks.find(task => task.id === id).moved, null);
+  const saved = await json('PATCH', '/api/item/' + listId, {
+    baseTasks,
+    data: { tasks: baseTasks.map(task => (task.id === id ? { ...task, text: 'Buy spare bolts', moved: true } : task)) },
+  });
+  assert.equal(saved.status, 200);
+  const savedTask = saved.body.data.tasks.find(task => task.id === id);
+  assert.equal(savedTask.text, 'Buy spare bolts');
+  assert.equal(Object.hasOwn(savedTask, 'moved'), false);
+
+  const focus = await json('GET', '/api/tasks?view=focus&limit=all', undefined, TOKEN);
+  const candidate = focus.body.tasks.find(task => task.id === id);
+  assert.deepEqual([candidate.inbox, candidate.moved], [true, null]);
+  const filed = await json('PUT', '/api/tasks/rank', { ranks: [], moves: [{ id, listId: filing.id }] }, TOKEN);
+  assert.equal(filed.status, 200);
+  assert.equal(filed.body.moved, 1);
+  const lists = (await json('GET', '/api/todos')).body.lists;
+  const moved = lists.find(l => l.id === filing.id).tasks.find(task => task.id === id).moved;
+  assert.deepEqual([moved.from, moved.by, moved.reason], [listId, 'ranker', null]);
+  assert.ok(Number.isFinite(moved.at));
 });
