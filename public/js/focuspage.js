@@ -55,8 +55,8 @@ let reconciliationRequest = 0;
 let deferredList = null;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
-const busyForReconciliation = () =>
-  saving || [...orderWrites].some(write => !write.committedAt) || holds.size || isDragging();
+const hasUnconfirmedOrder = () => [...orderWrites].some(write => !write.committedAt);
+const busyForReconciliation = () => saving || hasUnconfirmedOrder() || holds.size || isDragging();
 const orderCovered = write => write.committedAt > 0 && write.committedAt <= appliedListRequest;
 
 function el(tag, cls, text) {
@@ -80,11 +80,11 @@ function showOrderRejection({ batch, committedAt }) {
 function showList(view, request, { batch, reconciling = false }) {
   if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
-  lastListSuccess = request;
   if (reconciling && busyForReconciliation()) {
     deferredList = { view, request, batch };
     return;
   }
+  lastListSuccess = request;
   if (request >= reconciliationRequest) {
     reconciliationRequest = 0;
     deferredList = null;
@@ -99,7 +99,7 @@ function showList(view, request, { batch, reconciling = false }) {
   if (orderCovered(rejectedOrder) || batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) {
     rejectedOrder.batch = -1;
   }
-  render({ preserveActions: reconciling });
+  render({ preserveActions: reconciling || request === committedOrder.committedAt });
   return true;
 }
 
@@ -132,7 +132,7 @@ async function load({ reconciling = false } = {}) {
 function markOverlappingOrders() {
   reconcileOrder = true;
   for (const write of orderWrites) {
-    if (write.committedAt) orderWrites.delete(write);
+    if (!write.committedAt) write.unordered = true;
   }
 }
 
@@ -155,6 +155,10 @@ function render({ preserveActions = false } = {}) {
   const focused = preserveActions && document.activeElement.closest('#list .row, #three .task');
   // Replacing or hiding the captured grip ends the drag without dropping it.
   const interruptedDrag = cancelDrag();
+  const interruptedHold = holds.size > 0;
+  if (interruptedHold) {
+    for (const li of threeEl.children) clearHold(li);
+  }
   document.body.dataset.mode = m;
   for (const b of document.querySelectorAll('[data-mode-link]')) {
     b.setAttribute('aria-current', String(b.dataset.modeLink === m));
@@ -176,7 +180,7 @@ function render({ preserveActions = false } = {}) {
     const row = rows.querySelector(`[data-id="${CSS.escape(focused.dataset.id)}"]`);
     (m === 'three' ? row?.querySelector('.tab') : row)?.focus({ preventScroll: true });
   }
-  if (interruptedDrag) refreshAfterOverlappingWrites();
+  if (interruptedDrag || interruptedHold) refreshAfterOverlappingWrites();
 }
 
 // ---- Three ---------------------------------------------------------------------
@@ -262,13 +266,19 @@ function startHold(li) {
   holds.set(id, { at: performance.now(), timer });
 }
 
-// Let go early: the ring drains back. A tap shows "Hold to finish" for a moment.
-function stopHold(li) {
+function clearHold(li) {
   const hold = holds.get(li.dataset.id);
   if (!hold) return;
   clearTimeout(hold.timer);
   holds.delete(li.dataset.id);
   li.classList.remove('holding');
+  return hold;
+}
+
+// Let go early: the ring drains back. A tap shows "Hold to finish" for a moment.
+function stopHold(li) {
+  const hold = clearHold(li);
+  if (!hold) return;
   if (performance.now() - hold.at < TAP_MS) {
     li.classList.add('hinting');
     setTimeout(() => li.classList.remove('hinting'), 1800);
@@ -350,9 +360,10 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
-  const batch = !orderWrites.size && !reconcileOrder ? ++orderBatch : orderBatch;
+  const unconfirmed = hasUnconfirmedOrder();
+  const batch = unconfirmed ? orderBatch : ++orderBatch;
   if (orderWrites.size || writingDone) markOverlappingOrders();
-  const write = { batch, committedAt: 0 };
+  const write = { batch, committedAt: 0, unordered: unconfirmed || writingDone > 0 };
   orderWrites.add(write);
   const epoch = connectionEpoch();
   let replacingRecovery = false;
@@ -372,17 +383,15 @@ async function saveOrder(ids) {
       setOnline(epoch, cutoff);
       return view;
     });
-    if (reconcileOrder) {
+    if (write.unordered) {
       void body.catch(() => {});
       return false;
     }
-    replacingRecovery = Boolean(recoveringOrder || reconciliationRequest);
+    replacingRecovery = Boolean(reconcileOrder || recoveringOrder || reconciliationRequest);
     if (replacingRecovery) refreshAfterOverlappingWrites();
     const view = await body;
-    if (!orderWrites.has(write)) return false;
     return showList(view, listCutoff, { batch });
   } catch {
-    if (!orderWrites.has(write)) return false;
     if (write.committedAt) return orderCovered(write);
     orderWrites.delete(write);
     // A read started before this rejection cannot replace its recovery read.
@@ -393,8 +402,8 @@ async function saveOrder(ids) {
     return true;
   } finally {
     if (orderWrites.delete(write)) {
-      if (write.committedAt && !orderCovered(write) && !reconcileOrder) {
-        if (replacingRecovery && !reconciliationRequest && !recoveringOrder) showOrderRejection(write);
+      if (!write.unordered && write.committedAt === lastListSuccess && !orderCovered(write)) {
+        if (replacingRecovery && !reconcileOrder && !reconciliationRequest && !recoveringOrder) showOrderRejection(write);
         else recoveringOrder = write;
       }
       refreshAfterOverlappingWrites();

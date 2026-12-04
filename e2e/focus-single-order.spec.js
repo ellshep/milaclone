@@ -301,3 +301,111 @@ for (const when of ['after Done invalidates its read', 'after a Done hold ends']
     expect(reads).toBe(duringHold ? 1 : 2);
   });
 }
+
+const laundry = { id: 'wash-laundry', text: 'Wash laundry', listTitle: 'Home', tier: 'queue' };
+
+async function holdReorderDuringResetRecovery(page) {
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, milk, rent, laundry] } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset order' });
+  await expect(reset).toBeVisible();
+  const initialRead = Promise.withResolvers();
+  await page.route(focusRead, route => initialRead.resolve(route), { times: 1 });
+  await page.route(
+    '**' + orderWrite,
+    route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }),
+    { times: 1 }
+  );
+  await reset.click();
+  const staleRead = await initialRead.promise;
+
+  const [body] = await holdResponseBodies(page, orderWrite);
+  const outcomes = await watchFocusRead(page, 2);
+  const replacementRead = Promise.withResolvers();
+  const committed = [books, { ...milk, tier: 'placed' }, { ...laundry, tier: 'placed' }, rent];
+  await page.route(focusRead, route => replacementRead.resolve(route), { times: 1 });
+  await page.route(
+    '**' + orderWrite,
+    route => {
+      expect(route.request().postDataJSON()).toEqual({ ids: [books.id, milk.id, laundry.id] });
+      return route.fulfill({ json: { tasks: committed } });
+    },
+    { times: 1 }
+  );
+  await page.getByRole('listitem').filter({ hasText: laundry.text }).press('Alt+ArrowUp');
+  await body.reading;
+  await staleRead.fulfill(unavailable);
+  return { body, recovery: await replacementRead.promise, outcomes, committed };
+}
+
+for (const action of ['reorder', 'Done']) {
+  test(`Focus displays a confirmed order after a later ${action} rejects`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { body, recovery, outcomes, committed } = await holdReorderDuringResetRecovery(page);
+    await page.route(focusRead, route => route.fulfill({ ...unavailable, headers: outcomes[1].headers }), { times: 1 });
+    const rejecting = Promise.withResolvers();
+    const warning = page.getByText(
+      action === 'Done' ? "Couldn't mark it done. Try again." : "Couldn't save the new order. Try again."
+    );
+    if (action === 'Done') {
+      await page.route(`**/api/focus/${milk.id}/done`, route => rejecting.resolve(route));
+      await page.getByRole('link', { name: 'Three' }).click();
+      await page.getByRole('button', { name: `Hold to finish: ${milk.text}` }).evaluate(button => button.click());
+    } else {
+      await page.route('**' + orderWrite, route => rejecting.resolve(route));
+      await page.getByRole('listitem').filter({ hasText: rent.text }).press('Alt+ArrowUp');
+    }
+    const laterAction = await rejecting.promise;
+    const readResult = action === 'Done' ? unavailable : { json: { tasks: committed } };
+    await recovery.fulfill({ ...readResult, headers: outcomes[0].headers });
+    await outcomes[0].handled;
+    await laterAction.fulfill({ status: 400, json: { error: 'Action rejected' } });
+    await expect(warning).toBeVisible();
+    await outcomes[1].handled;
+    body.release();
+    await body.settled;
+
+    const titles = action === 'Done' ? '#three .title' : '#list .row-title';
+    const expected = [books.text, milk.text, laundry.text];
+    if (action !== 'Done') expected.push(rent.text);
+    await expect(page.locator(titles)).toHaveText(expected);
+    await expect(warning).toBeVisible();
+  });
+}
+
+test('Focus cancels an early touch hold when a confirmed order removes its ring', async ({ page }) => {
+  const { body, recovery, outcomes } = await holdReorderDuringResetRecovery(page);
+  await recovery.fulfill({ ...unavailable, headers: outcomes[0].headers });
+  await outcomes[0].handled;
+  await page.route(`**/api/focus/${rent.id}/done`, route => route.fulfill({ status: 400, json: {} }));
+  const doneRequests = await page.evaluateHandle(() => {
+    const fetch = window.fetch.bind(window);
+    const requests = [];
+    window.fetch = (...args) => {
+      if (args[0].endsWith('/done')) requests.push(args[0]);
+      return fetch(...args);
+    };
+    return requests;
+  });
+
+  await page.getByRole('link', { name: 'Three' }).click();
+  const button = page.getByRole('button', { name: `Hold to finish: ${rent.text}` });
+  await expect(button).toBeVisible();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const box = await button.boundingBox();
+  await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1000);
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  await expect(page.locator('#three .task.holding')).toHaveText(new RegExp(rent.text));
+  await expect(button).not.toBeFocused();
+
+  body.release();
+  await expect(page.locator('#three .title')).toHaveText([books.text, milk.text, laundry.text]);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await page.clock.runFor(1000);
+  expect(await doneRequests.jsonValue()).toEqual([]);
+});
