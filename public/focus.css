@@ -2,6 +2,8 @@
    Quick notes' --qn-* in style.css; there is no in-app theme switch (D8). */
 
 :root {
+  --offline-bg: #fff0c9;
+  --offline-ink: #543600;
   --fx-bg: #eceef1;
   --fx-ink: #1c2230;
   --fx-muted: #687086;
@@ -16,6 +18,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --offline-bg: #483718;
+    --offline-ink: #ffe2a6;
     --fx-bg: #151922;
     --fx-ink: #e6e8ed;
     --fx-muted: #8990a0;
@@ -82,8 +86,8 @@ ol {
 
 .controls {
   position: fixed;
-  top: 18px;
-  right: 22px;
+  top: calc(18px + env(safe-area-inset-top));
+  right: calc(22px + env(safe-area-inset-right));
   display: flex;
   align-items: center;
   gap: 18px;

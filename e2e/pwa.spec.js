@@ -58,9 +58,15 @@ test.describe('offline', () => {
     await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL)).toMatch(/\/sw\.js$/);
 
     await context.setOffline(true);
+    const boardRead = page.waitForResponse(r => r.url().endsWith('/api/canvas/' + id));
     await page.reload();
     await expect(page.locator('.item.type-note')).toContainText('Still here offline');
     await expect(page.locator('#crumbs')).toContainText('fixture');
+    // #243: a reopened board recognizes the worker's fallback response as stale.
+    const response = await boardRead;
+    expect(response.fromServiceWorker()).toBe(true);
+    expect(await response.headerValue('x-mila-cache')).toBe('hit');
+    await expect(page.locator('#offline-banner')).toBeVisible();
   });
 
   // #167: an upload never reaches the offline cache, so one purged from Trash can't be served from it.

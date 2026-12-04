@@ -1,6 +1,7 @@
 'use strict';
 
 import { toast } from './util.js';
+import { read, setOffline, setOnline } from './connection.js';
 
 const json = (method, body) => ({
   method,
@@ -11,26 +12,24 @@ const json = (method, body) => ({
 // Writes must never fail silently: a failed save says so instead of pretending
 // the edit landed. Resolves to the server's item; null when it may work if
 // retried (offline, timeout, rate limit, server error); false when the server
-// rejected it (any other 4xx, e.g. the card was deleted elsewhere). The
-// connection toast shows once per outage, not once per retry.
+// rejected it (any other 4xx, e.g. the card was deleted elsewhere).
 const RETRYABLE = new Set([408, 429]);
-let failing = false;
 async function write(url, init) {
   try {
     const r = await fetch(url, init);
     if (r.ok) {
-      failing = false;
-      return await r.json();
+      const result = await r.json();
+      setOnline();
+      return result;
     }
     if (r.status < 500 && !RETRYABLE.has(r.status)) {
       toast('Could not save — the server rejected the change');
       return false;
     }
   } catch {
-    /* offline or aborted: reported below */
+    /* unreachable or invalid response: reported below */
   }
-  if (!failing) toast('Could not save — check your connection');
-  failing = true;
+  setOffline();
   return null;
 }
 
@@ -41,7 +40,6 @@ async function write(url, init) {
 const MAX_RETRIES = 6;
 export function retryDelay(n) {
   if (n <= MAX_RETRIES) return Math.min(60000, 1000 * 2 ** n);
-  if (n === MAX_RETRIES + 1) toast("Still can't save — your change will go out when the connection is back");
   return null;
 }
 
@@ -70,23 +68,23 @@ function normalizeReadTasks(data) {
 // Thin wrappers over the JSON endpoints exposed by the Node backend.
 export const api = {
   async root() {
-    return (await fetch('/api/root')).json();
+    return (await read('/api/root')).json();
   },
   async canvas(id) {
-    const view = await (await fetch('/api/canvas/' + id)).json();
+    const view = await (await read('/api/canvas/' + id)).json();
     for (const item of view.items || []) if (item.type === 'todo') normalizeReadTasks(item.data);
     return view;
   },
   // Never throws: a failed search just shows no results.
   async search(q) {
     try {
-      return (await (await fetch('/api/search?q=' + encodeURIComponent(q))).json()).results || [];
+      return (await (await read('/api/search?q=' + encodeURIComponent(q))).json()).results || [];
     } catch {
       return [];
     }
   },
   async todos() {
-    const view = await (await fetch('/api/todos')).json();
+    const view = await (await read('/api/todos')).json();
     for (const list of view.lists || []) normalizeReadTasks(list);
     return view;
   },
@@ -128,7 +126,7 @@ export const api = {
   // null when the server can't be reached or errors.
   async trash() {
     try {
-      const r = await fetch('/api/trash');
+      const r = await read('/api/trash');
       return r.ok ? await r.json() : null;
     } catch {
       return null;
@@ -140,6 +138,8 @@ export const api = {
   async upload(file) {
     const fd = new FormData();
     fd.append('file', file);
-    return (await fetch('/api/upload', { method: 'POST', body: fd })).json();
+    const r = await fetch('/api/upload', { method: 'POST', body: fd });
+    if (r.ok) setOnline();
+    return r.json();
   },
 };

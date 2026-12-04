@@ -44,8 +44,8 @@ let held = {};
 const fetch = vi.fn(async url => {
   const id = url.split('/').pop();
   if (held[id]) await held[id].promise;
-  const body = VIEWS[id] ? structuredClone(VIEWS[id]) : { error: 'not found' };
-  return { ok: !!VIEWS[id], json: async () => body };
+  // Use the actual Response interface so header-aware readers see real headers.
+  return VIEWS[id] ? Response.json(VIEWS[id]) : Response.json({ error: 'not found' }, { status: 404 });
 });
 // Stubbed before the app's modules load, so a boot on import would show up here.
 vi.stubGlobal('fetch', fetch);

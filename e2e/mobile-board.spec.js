@@ -21,6 +21,35 @@ async function tap(locator) {
   await locator.page().touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
 }
 
+// #243: the offline strip overlays Quick notes without moving its layout.
+test('offline banner overlays Quick notes and leaves room for the phone safe area', async ({ page, context }) => {
+  await page.goto('/');
+  await tap(page.locator('#mNotes'));
+  const notes = page.locator('#quicknotes');
+  await expect(notes).toBeVisible();
+  const before = await notes.boundingBox();
+
+  await context.setOffline(true);
+  const banner = page.locator('#offline-banner');
+  await expect(banner).toBeVisible();
+  const placement = await banner.evaluate(el => {
+    const safe = document.createElement('div');
+    safe.style.height = 'env(safe-area-inset-top)';
+    document.body.append(safe);
+    const inset = safe.getBoundingClientRect().height;
+    safe.remove();
+    const { x, y, width, height } = el.getBoundingClientRect();
+    // The banner is click-through; include it in this hit-test only to measure paint order.
+    el.style.pointerEvents = 'auto';
+    const foreground = document.elementFromPoint(x + width / 2, y + height / 2) === el;
+    el.style.removeProperty('pointer-events');
+    return { x, y, width, foreground, textTop: y + parseFloat(getComputedStyle(el).paddingTop), inset };
+  });
+  expect(placement).toMatchObject({ x: 0, y: 0, width: before.width, foreground: true });
+  expect(placement.textTop).toBeGreaterThan(placement.inset);
+  expect(await notes.boundingBox()).toEqual(before);
+});
+
 // WebKit/Safari does not synthesize dblclick from touch double-taps, so board
 // open has to be driven by our own pointer double-tap detection.
 

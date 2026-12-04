@@ -168,7 +168,7 @@ test('cmd+[ never leaves the app; a failed rename reverts; renaming then clickin
   await page.locator('#crumbs .crumb.current').click();
   await page.locator('#crumbs .crumb-input').fill('Lost name');
   await page.locator('#crumbs .crumb-input').press('Enter');
-  await expect(page.locator('.toast')).toContainText('Could not save');
+  await expect(page.locator('#offline-banner')).toBeVisible(); // #243 replaces the connection toast
   await expect(page.locator('#crumbs .crumb.current')).toHaveText('fixture');
   await page.unroute('**/api/canvas/*');
 

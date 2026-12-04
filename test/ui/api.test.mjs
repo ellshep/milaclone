@@ -41,7 +41,7 @@ it('reads unknown task statuses as open in cached canvas and Quick notes respons
 });
 
 // #160: create and remove go through write() like patch: they never throw, resolve
-// null when a retry may work (with the connection toast) and false when the server
+// null when a retry may work and false when the server
 // rejects the change (with the "rejected" toast), and the server's reply on success.
 const replies = {
   offline: () => Promise.reject(new TypeError('Failed to fetch')),
@@ -57,18 +57,17 @@ const toastText = () => document.getElementById('toast').textContent;
 
 describe.each(Object.keys(calls))('api.%s', name => {
   beforeEach(async () => {
-    // a success ends any outage, so the next failure toasts again
     vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ ok: true })));
     await calls[name]();
     document.getElementById('toast').textContent = '';
   });
 
   it.each([
-    ['offline', null, 'Could not save — check your connection'],
-    ['503', null, 'Could not save — check your connection'],
+    ['offline', null, ''],
+    ['503', null, ''],
     ['400', false, 'Could not save — the server rejected the change'],
     ['404', false, 'Could not save — the server rejected the change'],
-  ])('resolves %s to %s with a toast', async (reply, expected, toast) => {
+  ])('resolves %s to %s with the right toast behavior (#243)', async (reply, expected, toast) => {
     vi.stubGlobal('fetch', replies[reply]);
     await expect(calls[name]()).resolves.toBe(expected);
     expect(toastText()).toBe(toast);

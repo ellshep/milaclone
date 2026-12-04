@@ -1,8 +1,8 @@
 'use strict';
 
 // #160: creating or deleting a card while offline, or when the server refuses,
-// shows the usual save toast and leaves the board consistent (no throw, no
-// `{ error }` card in the view).
+// leaves the board consistent (no thrown error or `{ error }` card).
+// #243: connection failures use the banner; the rejection still uses a toast.
 
 const { test, expect } = require('@playwright/test');
 const { freshCanvas, place } = require('./helpers');
@@ -26,15 +26,15 @@ function pageErrors(page) {
   return errors;
 }
 
-test('placing a note offline toasts and adds no card', async ({ page, context }) => {
+test('placing a note offline adds no card', async ({ page, context }) => {
   await freshCanvas(page);
   const errors = pageErrors(page);
   await context.setOffline(true);
 
+  const failed = page.waitForEvent('requestfailed', r => r.method() === 'POST' && r.url().endsWith('/api/item'));
   await page.click('.tool[data-tool="note"]');
   await page.mouse.click(600, 400);
-
-  await expect(page.locator('#toast')).toContainText('check your connection');
+  await failed;
   await expect(page.locator('#world .item')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -49,9 +49,12 @@ test('deleting a card offline keeps it and does not say it moved to trash', asyn
   const errors = pageErrors(page);
   await context.setOffline(true);
 
+  const failed = page.waitForEvent(
+    'requestfailed',
+    r => r.method() === 'DELETE' && r.url().endsWith('/api/item/' + img.id)
+  );
   await page.keyboard.press('Delete');
-
-  await expect(page.locator('#toast')).toContainText('check your connection');
+  await failed;
   await expect(page.locator('#toast')).not.toContainText('Moved to trash');
   await expect(card).toBeVisible();
   expect(errors).toEqual([]);

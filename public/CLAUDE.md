@@ -58,7 +58,7 @@ Every edit fires a PATCH through **`savequeue.js`**, the one save protocol: `edi
 
 ## PWA
 
-`manifest.webmanifest` + `icons/` (PNGs rendered once from `icon.svg`) make it installable. `sw.js` is network-first: same-origin GETs (and the Lucide/Google Fonts CDNs) go to the network and refresh the cache; the cache answers only when the network fails; writes, `/api/backup`, `/uploads/` (decoded path, so a purged file is never served offline) and same-origin URLs with a query string bypass it; no offline editing. `server.js` serves `/sw.js` `no-cache`. Bump `CACHE` only to drop old entries. `playwright.config.js` blocks service workers so they can't cache API reads under other tests; `e2e/pwa.spec.js` opts back in.
+`manifest.webmanifest` and `icons/` (PNGs from `icon.svg`) make it installable. `sw.js` is network-first: same-origin GETs and the Lucide/Google Fonts CDNs refresh the cache. Readable fallbacks carry `X-Mila-Cache: hit` for the offline banner. Writes, `/api/backup`, `/uploads/` (decoded path, preserving purges) and same-origin query URLs bypass the cache. Queued edits live only in the tab. `server.js` serves `/sw.js` `no-cache`. Bump `CACHE` only to drop old entries. `playwright.config.js` blocks service workers to prevent caching under other tests; `e2e/pwa.spec.js` opts in.
 
 ## Focus page
 

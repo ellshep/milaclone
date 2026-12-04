@@ -15,6 +15,7 @@
 // and the digest never disagree. No polling: it refetches when the window
 // becomes visible again and from the refresh control.
 
+import { read, setOnline } from './connection.js';
 import { dueLabel, isFixed, placementAfterDrop } from './focusorder.js';
 
 const HOLD_MS = 900; // the ring's charge; focus.css reads it as --hold
@@ -54,7 +55,7 @@ function showMessage(text) {
 async function load() {
   if (holds.size || saving) return;
   try {
-    const r = await fetch('/api/focus?limit=all');
+    const r = await read('/api/focus?limit=all');
     if (!r.ok) throw new Error(String(r.status));
     tasks = (await r.json()).tasks;
   } catch {
@@ -190,6 +191,7 @@ async function finish(li) {
   let ok = false;
   try {
     ok = (await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' })).ok;
+    if (ok) setOnline();
   } catch {
     ok = false;
   }
@@ -249,6 +251,7 @@ async function saveOrder(ids) {
     });
     if (!r.ok) throw new Error(String(r.status));
     tasks = (await r.json()).tasks;
+    setOnline();
     render();
   } catch {
     await load();

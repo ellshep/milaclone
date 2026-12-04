@@ -219,7 +219,7 @@ test.describe('Quick notes', () => {
     await dropFirstSave(page, id);
 
     await taskRow(page, 'Floss').locator('.qn-box').click();
-    await expect(page.locator('#toast')).toContainText('check your connection');
+    await expect(page.locator('#offline-banner')).toBeVisible();
     await expect.poll(async () => (await serverTasks(page, id))[0].status, { timeout: 10000 }).toBe('done');
   });
 
@@ -296,7 +296,7 @@ test.describe('Quick notes', () => {
     await page.click('#qnListMenu');
     await page.locator('.qn-sheet-row', { hasText: 'Delete list' }).click();
 
-    await expect(page.locator('#toast')).toContainText('check your connection'); // the failed save's own toast (#160)
+    await expect(page.locator('#offline-banner')).toBeVisible(); // failed saves use the banner (#243)
     await expect(page.locator('#qnListTitle')).toHaveText(title);
     expect(deletes).toEqual([]);
     expect(await serverTasks(page, id)).toHaveLength(1);
@@ -328,7 +328,8 @@ test.describe('Quick notes, with a fake clock', () => {
       await page.waitForTimeout(50);
     }
     expect(net.attempts).toBe(7); // the first save plus six retries
-    await expect(page.locator('#toast')).toContainText("Still can't save");
+    await expect(page.locator('#offline-banner')).toBeVisible();
+    await expect(page.locator('#toast')).not.toContainText("Still can't save"); // #243 keeps the banner instead
 
     net.down = false;
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
@@ -396,7 +397,7 @@ test('returning to the tab after a failed save keeps the edit on screen', async 
   page.on('request', r => r.url().includes('/api/canvas/') && r.method() === 'GET' && reloads++);
 
   await box.check();
-  await expect(page.locator('#toast')).toContainText('check your connection');
+  await expect(page.locator('#offline-banner')).toBeVisible();
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the tab is shown again
   await expect.poll(() => net.attempts).toBeGreaterThanOrEqual(2); // it tried again…
   await page.waitForTimeout(300);
@@ -413,6 +414,6 @@ test('a canvas save that fails is retried and lands', async ({ page }) => {
   await dropFirstSave(page, id);
 
   await todo.locator('.task input[type="checkbox"]').first().check();
-  await expect(page.locator('#toast')).toContainText('check your connection');
+  await expect(page.locator('#offline-banner')).toBeVisible();
   await expect.poll(async () => (await serverTasks(page, id))[0].status, { timeout: 10000 }).toBe('done');
 });

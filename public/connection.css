@@ -1,0 +1,18 @@
+/* Keep the empty live region available to screen readers before its first update. */
+#offline-banner {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 140; /* above Quick notes; modal dialogs are in the top layer */
+  pointer-events: none;
+}
+
+#offline-banner:not(:empty) {
+  padding: calc(6px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px
+    max(8px, env(safe-area-inset-left));
+  background: var(--offline-bg);
+  color: var(--offline-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}

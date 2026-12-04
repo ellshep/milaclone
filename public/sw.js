@@ -46,9 +46,15 @@ self.addEventListener('fetch', e => {
         }
         return res;
       })
-      .catch(
-        async () => (await caches.match(req)) || (req.mode === 'navigate' && caches.match('/')) || Response.error()
-      )
+      .catch(async () => {
+        const hit = (await caches.match(req)) || (req.mode === 'navigate' && (await caches.match('/')));
+        if (!hit) return Response.error();
+        // An opaque CDN response has no readable body or headers to copy.
+        if (hit.type === 'opaque') return hit;
+        const headers = new Headers(hit.headers);
+        headers.set('X-Mila-Cache', 'hit');
+        return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers });
+      })
   );
 });
 
