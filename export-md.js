@@ -8,9 +8,9 @@ const { isBlank, isDone } = require('./tasklist');
 // for pinned comments' entries, `## title` + `- [ ]` tasks for to-dos,
 // `[title](url)` (+ note lines) for links, and `![name](url)` / `[name](url)`
 // lines for images and files. Formatting is dropped: notes export their plain `data.text`.
-// ponytail: the importer nests boards one level deep, so every board below this
-// one becomes a flat `#` section; a note line that itself looks like Markdown
-// syntax (`# x`, `- [ ] x`, `[a](b)`) is re-read as that syntax.
+// ponytail: the importer nests boards one level deep, so board sections are flat.
+// A note line that looks like Markdown syntax (`# x`, `- [ ] x`, `[a](b)`)
+// is re-read as that syntax.
 
 const oneLine = s =>
   String(s || '')
