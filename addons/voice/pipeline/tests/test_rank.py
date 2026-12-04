@@ -188,6 +188,13 @@ def test_the_schema_asks_filing_only_for_inbox_candidates():
         assert "filing" not in response_schema["properties"] and "filing" not in response_schema["required"]
 
 
+def test_false_legacy_mover_still_excludes_an_inbox_task_from_filing():
+    # #124: retain the voice ranker's pre-upgrade candidate rule.
+    moved = {"from": "i_errands", "at": 1795248000000, "by": False, "reason": None}
+    tasks = [task("detergent", "rest", inbox=True, moved=moved), task("dish soap", "rest", inbox=True)]
+    assert rank.candidates(tasks) == (2,)
+
+
 def test_only_the_first_40_eligible_inbox_tasks_are_filing_candidates():
     tasks = [task("ink", "rest")] + [task(f"t{i}", "rest", inbox=True) for i in range(45)]
     assert rank.candidates(tasks) == tuple(range(2, 42))

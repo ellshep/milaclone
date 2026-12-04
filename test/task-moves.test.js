@@ -9,6 +9,12 @@ const { execFileSync } = require('node:child_process');
 const Database = require('better-sqlite3');
 
 const read = (db, id) => db.prepare('SELECT data, trashedBy FROM items WHERE id = ?').get(id);
+const boot = (dir, script = '') =>
+  execFileSync(process.execPath, ['-e', `const store = require('./db'); ${script}\nstore.db.close()`], {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DATA_DIR: dir },
+  });
+const snapshots = dir => fs.readdirSync(dir).filter(name => name.startsWith('board.pre-moves-'));
 
 // #124: on boot, fold the four old keys in both live and trashed lists.
 // Use only moves the old app recorded, so imported fields do not change filing eligibility.
@@ -17,12 +23,6 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'milaclone-moves-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const dbPath = path.join(dir, 'board.db');
-  const boot = (script = '') =>
-    execFileSync(process.execPath, ['-e', `const store = require('./db'); ${script}\nstore.db.close()`], {
-      cwd: path.join(__dirname, '..'),
-      env: { ...process.env, DATA_DIR: dir },
-    });
-  const snapshots = () => fs.readdirSync(dir).filter(name => name.startsWith('board.pre-moves-'));
   const at = Date.parse('2026-11-20T09:30:00Z');
   const untouched = { id: 't_pickup', text: 'Pick up the repaired jacket', status: 'open' };
   const imported = { id: 't_renew', text: 'Renew library card', status: 'open' };
@@ -75,8 +75,7 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
     },
   ];
 
-  boot();
-  assert.deepEqual(snapshots(), [], 'a fresh database needs no snapshot');
+  boot(dir);
   const seed = new Database(dbPath);
   // Keep the schema created at boot but start the fixture without any migration markers.
   seed.prepare("DELETE FROM meta WHERE key <> 'rootCanvasId'").run();
@@ -90,8 +89,8 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
   const library = read(seed, 'i_library');
   seed.close();
 
-  boot();
-  const [snapshot, ...extra] = snapshots();
+  boot(dir);
+  const [snapshot, ...extra] = snapshots(dir);
   assert.ok(snapshot, 'a boot that migrates rows takes a snapshot');
   assert.deepEqual(extra, []);
   const backup = new Database(path.join(dir, snapshot), { readonly: true });
@@ -149,15 +148,18 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
     db.close();
   }
 
-  boot(`
+  boot(
+    dir,
+    `
     const { moveTask } = require('./tasklist');
     const inbox = store.rowToItem(store.stmt.getItem.get('i_inbox'));
     const library = store.rowToItem(store.stmt.getItem.get('i_library'));
     moveTask(inbox, library, inbox.data.tasks[0], 'ranker', 'Library errand', ${at + 2000});
     store.saveItem(inbox);
     store.saveItem(library);
-  `);
-  boot();
+  `
+  );
+  boot(dir);
   const restarted = new Database(dbPath, { readonly: true });
   try {
     assert.deepEqual(JSON.parse(read(restarted, 'i_library').data).tasks, [
@@ -166,5 +168,38 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
   } finally {
     restarted.close();
   }
-  assert.deepEqual(snapshots(), [snapshot], 'a later restart does not re-migrate a new move');
+  assert.deepEqual(snapshots(dir), [snapshot], 'a later restart does not re-migrate a new move');
+});
+
+test('#124 a fresh install keeps its first move after restart without taking a snapshot', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'milaclone-new-moves-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const at = Date.parse('2026-11-20T09:30:00Z');
+  boot(
+    dir,
+    `
+    const { moveTask } = require('./tasklist');
+    const inbox = store.inboxCard();
+    const errands = { ...inbox, id: 'i_errands', data: { title: 'Errands', tasks: [] } };
+    store.stmt.insertItem.run({ ...errands, data: JSON.stringify(errands.data) });
+    const task = { id: 't_glasses', text: 'Collect repaired glasses', status: 'open' };
+    inbox.data.tasks.push(task);
+    moveTask(inbox, errands, task, 'api', null, ${at});
+    store.saveItem(errands);
+  `
+  );
+  boot(dir);
+  const db = new Database(path.join(dir, 'board.db'), { readonly: true });
+  try {
+    const inboxId = db.prepare("SELECT value FROM meta WHERE key = 'inboxItemId'").get().value;
+    assert.deepEqual(JSON.parse(read(db, 'i_errands').data).tasks[0].moved, {
+      from: inboxId,
+      at,
+      by: 'api',
+      reason: null,
+    });
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(snapshots(dir), []);
 });
