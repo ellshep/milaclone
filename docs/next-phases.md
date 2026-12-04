@@ -109,8 +109,10 @@ with every add-on off. A box is ticked when its acceptance test lands.
   - Each run writes a filing log the owner and the Home orchestrator (W4) can
     read: the run's time, and for every Inbox task it considered, the decision
     (moved to which list, or left in the Inbox) and the reason. It is board
-    content, written through the board's HTTP API: a document card on Home
-    titled "Filing log", newest run first, the last 30 runs kept.
+    content, written through the board's HTTP API: a document card titled
+    "Filing log" inside the Logs board on Home, newest run first, the last 30
+    runs kept. The ranker moves the original card there with its history and
+    enables agent access on the Logs board.
   - Undo is "Back to Inbox" in the focus page's row menu (F4.3); until that
     ships, the owner drags the task back.
   - Acceptance: a run that moves one task and leaves one writes both to the

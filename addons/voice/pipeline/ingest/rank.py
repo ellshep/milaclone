@@ -17,8 +17,8 @@ The moves ride in the same PUT (movedBy "ranker"). Only tasks sent for ranking
 are considered, so overdue, due-today and hand-placed Inbox tasks never are,
 and at most FILE_CANDIDATES of them. A task whose last move was anyone's but the
 ranker's (sent back to the Inbox through the API, an agent or the owner) is
-never filed again. Each run then writes the "Filing log" document card on Home
-through the board's HTTP API: the run's time and, for every Inbox task it
+never filed again. Each run then writes the "Filing log" document card in Home's
+Logs board through the board's HTTP API: the run's time and, for every Inbox task it
 considered, moved where or left, and why. Newest run first, the last LOG_RUNS kept.
 """
 
@@ -295,17 +295,19 @@ def stamp(tz: str) -> str:
     return datetime.now(zone).strftime("%Y-%m-%d %H:%M %Z")
 
 
-def write_log(client: TasksClient, entry: dict) -> None:
-    """Adds `entry` on top of the Filing log card on Home (made on first use),
-    keeping the last LOG_RUNS. Only a document card titled "Filing log" marked
-    `filingLog` counts as the log, so an owner's own document is never overwritten."""
-    card, home = client.filing_log(LOG_TITLE)
-    runs = log_runs(card["data"].get("doc")) if card else []
-    data = log_card([entry, *runs][:LOG_RUNS])
-    if card:
-        client.update_item(card["id"], data)
-    else:
-        client.add_card(home, "document", data)
+def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) -> None:
+    """Adds `entry` on top of the marked Filing log in Logs, keeping the last
+    LOG_RUNS. If logging fails, report the moves that landed without a log entry."""
+    try:
+        card, logs = client.filing_log()
+        runs = log_runs(card["data"].get("doc")) if card else []
+        data = log_card([entry, *runs][:LOG_RUNS])
+        if card:
+            client.update_item(card["id"], data)
+        else:
+            client.add_card(logs, "document", data)
+    except (TaskAPIError, ValueError) as e:
+        log("rank.log_failed", error=str(e), moves=moves or [])
 
 
 def predict(tasks: list[dict], ranks: list[dict]) -> list[dict]:
@@ -337,9 +339,9 @@ def cost(model: str, input_tokens: int | None, output_tokens: int | None) -> flo
 
 def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = False, complete=complete_json,
         tz: str = "UTC") -> int:
-    """One ranking pass. Returns 0 on success, 1 when anything failed (nothing
-    written, or the ranking written but not its filing log entry). The nightly
-    service logs either and carries on; only --dry-run exits with it."""
+    """One ranking pass. Returns 1 when ranking fails, otherwise 0. The filing
+    log is best effort. The nightly service carries on; only --dry-run exits
+    with this status."""
     try:
         view = client.focus()
         tasks = [t for t in view.get("tasks", []) if t.get("tier") in TIERS][:MAX_TASKS]
@@ -377,12 +379,8 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
             for d in decisions:
                 if d["id"] in gone and d["list"]:
                     d.update(skipped=True, reason=gone[d["id"]])
-            try:
-                write_log(client, {"at": stamp(tz), "lines": log_lines(decisions, note)})
-            except TaskAPIError as e:  # the moves landed but aren't logged: say which, for the owner
-                log("rank.log_failed", error=str(e), moves=[f'{d["text"]} -> {d["list"]}' for d in decisions
-                                                            if d["list"] and not d.get("skipped")])
-                return 1
+            filed = [f'{d["text"]} -> {d["list"]}' for d in decisions if d["list"] and not d.get("skipped")]
+            write_log(client, {"at": stamp(tz), "lines": log_lines(decisions, note)}, filed)
             try:
                 after = top3(client.focus(limit="3").get("tasks", []))
             except (TaskAPIError, ValueError) as e:  # written already: report it as done

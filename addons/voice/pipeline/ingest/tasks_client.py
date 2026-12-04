@@ -80,24 +80,43 @@ class TasksClient:
         """The Home note headed "Focus priorities", or None."""
         return self._call("GET", "/api/tasks/priorities").get("text")
 
-    def filing_log(self, title: str) -> tuple[dict | None, str]:
-        """The document card on Home titled `title` and marked `filingLog` (the
-        ranker's filing log), or None; and Home's id. Board routes, not the task API."""
+    def filing_log(self) -> tuple[dict | None, str]:
+        """Find or create the Logs board on Home and return its marked log and id.
+        On first use, move the original card off Home rather than copying it."""
+        def marked(items):
+            return next((it for it in items if it.get("type") == "document"
+                         and (it.get("data") or {}).get("filingLog")), None)
+
         home = self._call("GET", "/api/root")["rootCanvasId"]
-        items = self._call("GET", f"/api/canvas/{home}").get("items", [])
-        card = next((it for it in items if it.get("type") == "document" and not it.get("parentItemId")
-                     and (it.get("data") or {}).get("title") == title and it["data"].get("filingLog")), None)
-        return card, home
+        home_items = self._call("GET", f"/api/canvas/{home}").get("items", [])
+        boards = (it for it in home_items if it.get("type") == "board" and it.get("_childTitle") == "Logs")
+        board = min(boards, key=lambda it: (it["createdAt"], it["id"]), default=None)
+        if board is None:
+            board = self.add_card(home, "board", {"title": "Logs"})
+        logs = board["data"]["childCanvasId"]
+        if not board.get("_childAgentAccess"):
+            self._call("PATCH", f"/api/canvas/{logs}", json={"agentAccess": True})
+        items = self._call("GET", f"/api/canvas/{logs}").get("items", [])
+        card = marked(items)
+        if card is None and (legacy := marked(home_items)) is not None:
+            card = self._call("POST", f"/api/item/{legacy['id']}/move",
+                              json={"canvasId": logs, **self._card_position(items)})
+        return card, logs
 
     def update_item(self, item_id: str, data: dict) -> dict:
         return self._call("PATCH", f"/api/item/{item_id}", json={"data": data})
 
+    @staticmethod
+    def _card_position(items: list[dict]) -> dict:
+        """Place a card to the right of the board's cards so it covers none."""
+        right = max(((it.get("x") or 0) + (it.get("w") or 240) for it in items if not it.get("parentItemId")),
+                    default=20)
+        return {"x": right + 40, "y": 60}
+
     def add_card(self, canvas_id: str, kind: str, data: dict) -> dict:
-        """A new card on a board, to the right of its cards so it covers none."""
         items = self._call("GET", f"/api/canvas/{canvas_id}").get("items", [])
-        right = max([(it.get("x") or 0) + (it.get("w") or 240) for it in items if not it.get("parentItemId")] or [20])
-        return self._call("POST", "/api/item", json={"canvasId": canvas_id, "type": kind, "x": right + 40, "y": 60,
-                                                      "w": 320, "data": data})
+        return self._call("POST", "/api/item", json={"canvasId": canvas_id, "type": kind, "w": 320,
+                                                      "data": data, **self._card_position(items)})
 
     def write_ranks(self, ranks: list[dict], moves: list[dict] | None = None) -> dict:
         """One transaction on the app's side: all of it lands or none does,

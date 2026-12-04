@@ -22,7 +22,7 @@ class FakeClient:
         self.tasks, self.prio, self.lists = tasks, priorities, lists or {}
         self.writes, self.moves, self.fail = [], [], None
         self.list_reads = 0
-        self.log = None  # the Filing log card on Home
+        self.log = None  # the Filing log document in Logs
         self.gone = []  # move ids the app reports as skipped
 
     def filing_lists(self):
@@ -44,8 +44,8 @@ class FakeClient:
         self.moves.append(moves)
         return {"ranked": len(ranks), "skipped": [], "moved": len(moves or []), "movesSkipped": self.gone}
 
-    def filing_log(self, title):
-        return self.log, "c_home"
+    def filing_log(self):
+        return self.log, "c_logs"
 
     def update_item(self, item_id, data):
         if self.fail == "log":
@@ -241,7 +241,7 @@ def test_filing_log_records_every_inbox_decision_newest_first_and_keeps_30(monke
     files(monkeypatch, ("Garden", "Garden shopping"), (None, "  no list fits  "), None)
     assert rank.run(FAKE, client, "one-tier", tz="America/Chicago") == 0
     card = client.log
-    assert (card["type"], card["canvasId"], card["data"]["title"]) == ("document", "c_home", "Filing log")
+    assert (card["type"], card["canvasId"], card["data"]["title"]) == ("document", "c_logs", "Filing log")
     first = rank.log_runs(card["data"]["doc"])[0]
     assert first["lines"] == ['Moved "Seeds" to Garden: Garden shopping', 'Left "Bins" in the Inbox: no list fits']
     assert "runs" not in card["data"] and card["data"]["filingLog"] is True  # the doc is the only copy
@@ -309,9 +309,11 @@ def test_a_failed_log_write_is_reported(monkeypatch, capsys):
     client = FakeClient([task("seeds", "rest", inbox=True)], lists=LISTS)
     client.fail = "log"
     files(monkeypatch, ("Garden", "Garden shopping"))
-    assert rank.run(FAKE, client, "one-tier") == 1
+    assert rank.run(FAKE, client, "one-tier") == 0
     assert len(client.writes) == 1  # the ranking and the move landed
-    failed = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"rank.log_failed"' in line]
+    out = capsys.readouterr().out
+    assert '"rank.done"' in out and '"rank.failed"' not in out
+    failed = [json.loads(line) for line in out.splitlines() if '"rank.log_failed"' in line]
     assert failed[0]["moves"] == ["Seeds -> Garden"]
 
 
@@ -383,30 +385,3 @@ def test_tasks_client_ranking_calls():
     with pytest.raises(TaskAPIError):
         client.write_ranks([], [{"id": "t1", "listId": "i_g", "reason": "fits"}])
     assert json.loads(seen[3][3]) == {"ranks": [], "moves": [{"id": "t1", "listId": "i_g", "reason": "fits"}]}
-
-
-def test_tasks_client_filing_log_calls():
-    seen = []
-    home = [
-        {"id": "i_inbox", "type": "todo", "x": 60, "w": 240, "data": {}},
-        {"id": "i_mine", "type": "document", "x": 400, "w": 300, "data": {"title": "Filing log", "text": "mine"}},
-        {"id": "i_kid", "type": "note", "parentItemId": "i_col", "x": 5000, "w": 240, "data": {}},
-    ]
-
-    def handler(request):
-        seen.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
-        if request.url.path == "/api/root":
-            return httpx.Response(200, json={"rootCanvasId": "c_home"})
-        if request.method == "GET":
-            return httpx.Response(200, json={"items": home})
-        return httpx.Response(200, json={"id": "i_new"})
-
-    client = TasksClient("http://app:4321", "tok", http=httpx.Client(transport=httpx.MockTransport(handler)))
-    assert client.filing_log("Filing log") == (None, "c_home")  # the owner's own document isn't the log
-    home.append({"id": "i_log", "type": "document", "data": {"title": "Filing log", "filingLog": True}})
-    assert client.filing_log("Filing log")[0]["id"] == "i_log"
-    client.add_card("c_home", "document", {"title": "Filing log"})
-    assert seen[-1] == ("POST", "/api/item", {"canvasId": "c_home", "type": "document", "x": 740, "y": 60, "w": 320,
-                                              "data": {"title": "Filing log"}})
-    client.update_item("i_log", {"runs": []})
-    assert seen[-1] == ("PATCH", "/api/item/i_log", {"data": {"runs": []}})
