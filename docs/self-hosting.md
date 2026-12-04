@@ -171,7 +171,10 @@ at the time of the snapshot.
 Versions before [R6 move history](focus-redesign.md#decisions) cannot read the
 grouped move record. Before rolling back to one, save the current database and
 restore the `board.pre-moves-*.db` snapshot if it exists. It restores the board
-as it was at the time of the migration.
+as it was at the time of the migration. If the database you keep contains
+grouped move records, stop the `ranker` service before rolling back and keep
+`RANK_SCHEDULE=off` while running the older version. This keeps the older
+ranker from filing tasks you already returned to the Inbox.
 
 Roll back by pointing the same loop at the previous commit:
 
@@ -194,7 +197,9 @@ Worth knowing:
   so a browser refresh alone won't pick up edits in your checkout.
 - **Live-editing on the server:** `docker compose watch` syncs `public/` into the
   running container and restarts the backend on `server.js` / `routes.js` /
-  `db.js` edits. After an edit to `public/js/editor.js` has synced, run
+  `db.js` edits. After changing an unwatched backend module such as
+  `tasklist.js`, rebuild `app` with `docker compose up -d --build app` before
+  resuming watch. After an edit to `public/js/editor.js` has synced, run
   `docker compose restart app` to regenerate the editor bundle. Changes live
   only in that container until you commit and rebuild.
 

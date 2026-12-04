@@ -149,7 +149,11 @@ function withIds(tasks, makeId, seen = new Set()) {
 }
 
 // The tasks of a copied card: every task gets a fresh id (see withIds).
-const copyTasks = (tasks, makeId) => withIds(tasks, makeId, new Set(tasks.map(t => t && t.id)));
+function copyTasks(tasks, makeId, todo) {
+  const copies = withIds(tasks, makeId, new Set(tasks.map(t => t && t.id)));
+  if (todo) for (const task of copies) delete task.moved;
+  return copies;
+}
 
 // A new open task with an id and a creation time; `fields` may add anything.
 const newTask = (fields, taskId, now = Date.now()) => ({ id: taskId, status: 'open', createdAt: now, ...fields });

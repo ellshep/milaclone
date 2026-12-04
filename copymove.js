@@ -46,7 +46,7 @@ function copyItemDeep(list, canvasId) {
     if (data.childCanvasId) data.childCanvasId = map.get(data.childCanvasId);
     // A pin copied without its card is pinned to the board where the copy lands.
     if (root && data.anchor) data.anchor = { x: root.x, y: root.y };
-    if (Array.isArray(data.tasks)) data.tasks = copyTasks(data.tasks, () => id('t_'));
+    if (Array.isArray(data.tasks)) data.tasks = copyTasks(data.tasks, () => id('t_'), r.type === 'todo');
     // A shortcut to a board copied alongside it opens the copy, not the original.
     if (map.has(data.targetCanvasId)) data.targetCanvasId = map.get(data.targetCanvasId);
     for (const end of ENDS.map(k => data[k])) if (end && map.has(end.id)) end.id = map.get(end.id);
