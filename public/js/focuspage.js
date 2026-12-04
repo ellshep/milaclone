@@ -90,7 +90,7 @@ function showList(view, request, { batch, reconciling = false }) {
   if (orderCovered(rejectedOrder) || batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) {
     rejectedOrder.batch = -1;
   }
-  render({ preserveActions: reconciling, orderRejected: rejectedOrder.batch >= acceptedOrderBatch });
+  render({ preserveActions: reconciling, snapshotAccepted: true });
 }
 
 async function load({ reconciling = false } = {}) {
@@ -137,7 +137,7 @@ function refreshAfterOverlappingWrites() {
   }
 }
 
-function render({ preserveActions = false, orderRejected = false } = {}) {
+function render({ preserveActions = false, snapshotAccepted = false } = {}) {
   const m = mode();
   const focused = preserveActions && document.activeElement.closest('#list .row, #three .task');
   document.body.dataset.mode = m;
@@ -151,8 +151,9 @@ function render({ preserveActions = false, orderRejected = false } = {}) {
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed);
-  if (orderRejected) showMessage(ORDER_REJECTED);
-  else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
+  if ((snapshotAccepted || rejectedOrder.committedAt > 0) && rejectedOrder.batch >= acceptedOrderBatch) {
+    showMessage(ORDER_REJECTED);
+  } else if (loadFailed) showMessage("Can't reach the board. Use refresh to try again.");
   else showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
   if (m === 'three') renderThree(preserveActions);
   else renderList();

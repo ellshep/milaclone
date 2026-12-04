@@ -93,7 +93,7 @@ test('Focus retains rows after a second commit in the same batch when reads fail
   await (await reconciliation.promise).fulfill(unavailable);
   await expect(page.locator('#offline-banner')).toBeVisible();
 
-  const outcome = await watchFocusRead(page);
+  const [outcome] = await watchFocusRead(page);
   await page.route(focusRead, route => route.fulfill({ ...unavailable, headers: outcome.headers }), { times: 1 });
   await refresh.click();
   await outcome.handled;

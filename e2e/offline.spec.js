@@ -2,6 +2,7 @@
 
 // #243: save failures and failed reads show a persistent connection banner.
 const { test, expect } = require('@playwright/test');
+const { unavailable, watchFocusRead } = require('./focus-response-fixtures');
 const { freshCanvas } = require('./helpers');
 
 async function editNote(page) {
@@ -191,8 +192,7 @@ test('overlapping Focus writes reconcile to the committed order', async ({ page 
   const reread = Promise.withResolvers();
   let reads = 0;
   await page.route(path, route => (++reads === 1 ? earlyRead : reread).resolve(route));
-  await observeFailedFocusFrames(page);
-  const failedFrame = page.waitForEvent('console', { predicate: message => message.text() === 'Focus 503 received' });
+  const [earlyFailure, lateFailure] = await watchFocusRead(page, 2);
   await page.getByRole('button', { name: 'Refresh' }).click();
   const refresh = await earlyRead.promise;
 
@@ -226,17 +226,16 @@ test('overlapping Focus writes reconcile to the committed order', async ({ page 
   releaseReorder.resolve();
 
   const reconciliation = await reread.promise;
-  await refresh.fulfill({ status: 503, json: { error: 'Service unavailable' } });
-  await failedFrame;
+  await refresh.fulfill({ ...unavailable, headers: earlyFailure.headers });
+  await earlyFailure.handled;
   const titles = page.locator('#list .row-title');
   await expect(titles).toHaveText([books.text, rent.text, milk.text]);
 
   const lateRead = Promise.withResolvers();
   await page.route(path, route => lateRead.resolve(route), { times: 1 });
-  const lateFrame = page.waitForEvent('console', { predicate: message => message.text() === 'Focus 503 received' });
   await page.getByRole('button', { name: 'Refresh' }).click();
-  await (await lateRead.promise).fulfill({ status: 503, json: { error: 'Service unavailable' } });
-  await lateFrame;
+  await (await lateRead.promise).fulfill({ ...unavailable, headers: lateFailure.headers });
+  await lateFailure.handled;
   await expect(titles).toHaveText([books.text, rent.text, milk.text]);
 
   // Refresh takes focus; put it back on the row before testing reconciliation.
@@ -293,19 +292,6 @@ for (const status of [200, 503]) {
   });
 }
 
-function observeFailedFocusFrames(page) {
-  return page.evaluate(() => {
-    const fetch = window.fetch.bind(window);
-    window.fetch = async (...args) => {
-      const response = await fetch(...args);
-      if (args[0] === '/api/focus?limit=all' && response.status === 503) {
-        requestAnimationFrame(() => console.info('Focus 503 received'));
-      }
-      return response;
-    };
-  });
-}
-
 test('an older failed Focus refresh does not replace a newer order result', async ({ page }) => {
   const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
   const path = '**/api/focus?limit=all';
@@ -317,19 +303,18 @@ test('an older failed Focus refresh does not replace a newer order result', asyn
 
   const started = Promise.withResolvers();
   const release = Promise.withResolvers();
+  const [failure] = await watchFocusRead(page);
   await page.route(path, async route => {
     started.resolve();
     await release.promise;
-    await route.fulfill({ status: 503, json: { error: 'Service unavailable' } });
+    await route.fulfill({ ...unavailable, headers: failure.headers });
   });
-  await observeFailedFocusFrames(page);
-  const failedFrame = page.waitForEvent('console', { predicate: message => message.text() === 'Focus 503 received' });
   await page.getByRole('button', { name: 'Refresh' }).click();
   await started.promise;
   await reset.click();
   await expect(reset).toBeHidden();
   release.resolve();
-  await failedFrame;
+  await failure.handled;
   await expect(page.getByText(task.text, { exact: true })).toBeVisible();
   await expect(page.locator('#empty')).toBeHidden();
 });

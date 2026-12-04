@@ -49,18 +49,19 @@ async function holdResponseBodies(page, paths, count = 1) {
   }));
 }
 
-async function watchFocusRead(page) {
-  const handled = Promise.withResolvers();
-  await page.exposeFunction('focusReadHandled', handled.resolve);
+async function watchFocusRead(page, count = 1) {
+  const reads = Array.from({ length: count }, () => Promise.withResolvers());
+  await page.exposeFunction('focusReadHandled', index => reads[index].resolve());
   await page.evaluate(() => {
     const fetch = window.fetch.bind(window);
     window.fetch = async (...args) => {
       const response = await fetch(...args);
-      if (response.headers.has('X-Test-Focus-Read')) requestAnimationFrame(() => window.focusReadHandled());
+      const index = response.headers.get('X-Test-Focus-Read');
+      if (index !== null) requestAnimationFrame(() => window.focusReadHandled(index));
       return response;
     };
   });
-  return { handled: handled.promise, headers: { 'X-Test-Focus-Read': 'handled' } };
+  return reads.map(({ promise }, index) => ({ handled: promise, headers: { 'X-Test-Focus-Read': String(index) } }));
 }
 
 module.exports = { focusRead, orderWrite, books, rent, milk, unavailable, holdResponseBodies, watchFocusRead };

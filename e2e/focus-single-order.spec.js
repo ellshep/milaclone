@@ -42,7 +42,7 @@ test('an interrupted committed Focus order keeps the list when its fallback fail
 
   const fallback = Promise.withResolvers();
   const refreshing = Promise.withResolvers();
-  const refreshHandled = await watchFocusRead(page);
+  const [refreshHandled] = await watchFocusRead(page);
   await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
   await page.route(focusRead, route => fallback.resolve(route), { times: 1 });
   await reset.click();
@@ -61,6 +61,21 @@ test('an interrupted committed Focus order keeps the list when its fallback fail
   await refreshHandled.handled;
   await expect(rejection).toBeVisible();
   await expect(titles).toHaveText([books.text, rent.text]);
+
+  await page.getByRole('link', { name: 'Three' }).click();
+  await expect(page.getByRole('list', { name: 'Focus three' })).toBeVisible();
+  await expect(rejection).toBeVisible();
+  await page.getByRole('link', { name: 'List' }).click();
+  await expect(page.getByRole('list', { name: 'Every ranked task' })).toBeVisible();
+  await expect(titles).toHaveText([books.text, rent.text]);
+  await expect(rejection).toBeVisible();
+
+  const committed = [rent, { ...books, tier: 'queue' }];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: committed } }), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  await expect(titles).toHaveText([rent.text, books.text]);
+  await expect(reset).toBeHidden();
+  await expect(rejection).toBeHidden();
 });
 
 test('Focus does not report a failed order whose snapshot Refresh already accepted', async ({ page }) => {
@@ -105,7 +120,7 @@ for (const via of ['the fallback', 'Refresh']) {
     await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
 
     const fallback = Promise.withResolvers();
-    const outcome = await watchFocusRead(page);
+    const [outcome] = await watchFocusRead(page);
     await page.route(focusRead, route => fallback.resolve(route), { times: 1 });
     await reset.click();
     const recovery = await fallback.promise;
