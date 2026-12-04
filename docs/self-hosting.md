@@ -42,13 +42,14 @@ Data lives in three named volumes, so `docker compose down` keeps it:
 Download a consistent board snapshot while the app is running with:
 
 ```bash
-backup_dir=$(mktemp -d ./board-backup.XXXXXX) &&
+mkdir -p backups && backup_dir=$(mktemp -d backups/board-backup.XXXXXX) &&
   curl --fail --show-error http://localhost:8182/api/backup -o "$backup_dir/board.db" &&
   test "$(sqlite3 "file:$backup_dir/board.db?immutable=1" 'PRAGMA quick_check;')" = ok &&
   printf 'Verified backup: %s/board.db\n' "$backup_dir"
 ```
 
-Each backup gets a new directory so an earlier snapshot is never overwritten.
+Each backup gets a new directory under `backups/`, which Git ignores. This keeps
+board data out of commits and leaves earlier snapshots untouched.
 Install `sqlite3` on the host to verify the download. Do not use it unless the
 command prints `Verified backup`. Use the backup endpoint instead of copying
 the live database file, which can omit committed writes in the write-ahead log.
@@ -127,7 +128,9 @@ commit you want, then rebuild the image. Code is baked into the image at build
 time, so `docker compose restart` alone will **not** pick up changes.
 
 Before starting older code by any path (script, branch checkout or rebuild),
-check whether it requires a [compatible database snapshot](#roll-back).
+check whether it requires a [compatible database snapshot](#roll-back). Stop
+Compose watch before switching revisions across the move-history upgrade.
+Resuming watch is safe after the full rebuild, not before.
 
 Deploy the latest `main` with the script:
 
@@ -187,7 +190,11 @@ Use a snapshot compatible with the version you are starting: the
 `board.pre-moves-*.db` snapshot for the move migration, or an older backup
 if needed. If no compatible snapshot exists, keep running the newer app.
 
-1. Pause automatic deploys and stop any running Compose watch session. Close
+1. Pause automatic deploys and wait for any active deploy to finish. With
+   systemd, stop `milaclone-deploy.timer` and wait until
+   `systemctl status milaclone-deploy.service` shows the service is inactive
+   or failed and `systemctl list-jobs` shows no pending deploy. Do this before
+   merging any revert or replacing the database. Stop Compose watch, close
    board clients, pause integrations that write to the board, and let in-flight
    edits finish. With the voice profile enabled, drain pending captures and stop
    `pipeline` and `ranker` before taking the final backup.
@@ -224,8 +231,9 @@ Worth knowing:
   `db.js` edits. After changing an unwatched backend module such as
   `tasklist.js`, rebuild `app` with `docker compose up -d --build app` before
   resuming watch. When upgrading across the [R6 move-history change](focus-redesign.md#decisions)
-  with the `voice` profile active, use the full `docker compose up -d --build`
-  to upgrade `app` and `ranker` together. After an edit to `public/js/editor.js`
+  with the `voice` profile active, stop watch before changing revisions. Run
+  the full `docker compose up -d --build` to upgrade `app` and `ranker` together
+  before resuming watch. After an edit to `public/js/editor.js`
   has synced, run `docker compose restart app` to regenerate the editor bundle.
   Changes live only in that container until you commit and rebuild.
 
@@ -304,9 +312,10 @@ sudo systemctl start milaclone-deploy          # deploy now, don't wait for the 
 
 - **Rollback:** pause the timer and follow [Roll back](#roll-back). A revert PR
   can deploy automatically only if it does not take the app back across a
-  database format change. Pause automatic deployment before merging a revert
-  that crosses one, and restore a compatible snapshot before starting older
-  code. Keep automatic deployment paused while using the older version.
+  database format change. Pause automatic deployment and let any active deploy
+  finish before merging a revert that crosses one. Restore a compatible
+  snapshot before starting older code. Keep automatic deployment paused while
+  using the older version.
 - **Turn it off:** `sudo systemctl disable --now milaclone-deploy.timer`.
 
 ### Optional: a notification on your phone
