@@ -12,8 +12,8 @@ banner.id = 'offline-banner';
 document.body.prepend(banner);
 
 let sequence = 0;
-// A browser disconnect invalidates probes already in flight. A completed probe
-// can supersede ordinary responses that started before its successful headers.
+// A browser disconnect invalidates requests already in flight. Otherwise a
+// complete response confirms reachability as of the arrival of its headers.
 let disconnectedEpoch = 0;
 let confirmedEpoch = 0;
 let failedEpoch = 0;
@@ -43,9 +43,9 @@ export function setOffline(epoch) {
   showStatus('Offline — changes will save when you reconnect. Keep this tab open.');
 }
 
-export function setOnline(epoch = connectionEpoch()) {
-  if (epoch < Math.max(confirmedEpoch, failedEpoch)) return;
-  confirmedEpoch = epoch;
+export function setOnline(epoch = connectionEpoch(), cutoff = epoch) {
+  if (epoch < disconnectedEpoch || cutoff < Math.max(confirmedEpoch, failedEpoch)) return;
+  confirmedEpoch = cutoff;
   showStatus('');
 }
 
@@ -53,10 +53,11 @@ export async function readJSON(url, { requireOk = false } = {}) {
   const epoch = connectionEpoch();
   try {
     const response = await fetch(url);
+    const cutoff = connectionEpoch();
     const unavailable = response.status >= 500 || response.headers.get('X-Mila-Cache') === 'hit';
     if (unavailable) setOffline(epoch);
     const data = requireOk && !response.ok ? null : await response.json();
-    if (!unavailable) setOnline(epoch);
+    if (!unavailable) setOnline(epoch, cutoff);
     return data;
   } catch (error) {
     setOffline(epoch);
@@ -71,10 +72,9 @@ async function checkConnection() {
     // The query bypasses the service worker, and no-store bypasses the HTTP cache.
     const response = await fetch('/api/health?check', { cache: 'no-store' });
     if (response.ok) {
-      // The headers prove reachability only for requests already in flight here.
-      const cutoff = sequence;
+      const cutoff = connectionEpoch();
       await response.json();
-      if (epoch >= disconnectedEpoch) setOnline(cutoff);
+      setOnline(epoch, cutoff);
     }
   } catch {
     // Still unreachable. Try again only on the next browser event.

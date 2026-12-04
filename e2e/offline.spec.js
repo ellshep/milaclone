@@ -138,8 +138,10 @@ for (const outcome of ['failed', 'pre-commit']) {
     );
     await page.getByRole('button', { name: 'Refresh' }).click();
     const title = page.getByText(current.text, { exact: true });
-    if (outcome === 'failed') await expect(page.locator('#empty')).toContainText('Use refresh to try again.');
-    else {
+    if (outcome === 'failed') {
+      await expect(page.locator('#empty')).toContainText('Use refresh to try again.');
+      await expect(banner(page)).toBeVisible();
+    } else {
       await expect(title).toBeVisible();
       await expect(reset).toBeVisible();
     }
@@ -148,8 +150,45 @@ for (const outcome of ['failed', 'pre-commit']) {
     await expect(title).toBeVisible();
     await expect(page.locator('#empty')).toBeHidden();
     await expect(reset).toBeHidden();
+    await expect(banner(page)).toBeHidden();
   });
 }
+
+// #243: when in-flight order responses overlap, the final list comes from a new server read.
+test('overlapping Focus writes reconcile to the committed order', async ({ page }) => {
+  const books = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
+  const rent = { id: 'pay-rent', text: 'Pay rent', listTitle: 'Home', tier: 'queue' };
+  let tasks = [books, rent];
+  await page.route('**/api/focus?limit=all', route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus#list');
+  const reset = page.getByRole('button', { name: 'Reset' });
+  await expect(reset).toBeVisible();
+
+  const resetStarted = Promise.withResolvers();
+  const releaseReset = Promise.withResolvers();
+  const reordered = Promise.withResolvers();
+  await page.route('**/api/focus/order', async route => {
+    const { ids } = route.request().postDataJSON();
+    if (!ids.length) {
+      resetStarted.resolve();
+      await releaseReset.promise;
+      tasks = [{ ...books, tier: 'queue' }, rent];
+    } else {
+      expect(ids).toEqual([rent.id, books.id]);
+      tasks = [{ ...rent, tier: 'placed' }, books];
+    }
+    await route.fulfill({ json: { tasks } });
+    if (ids.length) reordered.resolve();
+  });
+  await reset.click();
+  await resetStarted.promise;
+  await page.locator('#list .row').filter({ hasText: rent.text }).press('Alt+ArrowUp');
+  await reordered.promise;
+  releaseReset.resolve();
+
+  await expect(page.locator('#list .row-title')).toHaveText([books.text, rent.text]);
+  await expect(reset).toBeHidden();
+});
 
 test('an older failed Focus refresh does not replace a newer order result', async ({ page }) => {
   const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };

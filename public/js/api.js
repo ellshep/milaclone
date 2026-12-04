@@ -19,8 +19,9 @@ async function write(url, init) {
   try {
     const r = await fetch(url, init);
     if (r.ok) {
+      const cutoff = connectionEpoch();
       const result = await r.json();
-      setOnline(epoch);
+      setOnline(epoch, cutoff);
       return result;
     }
     if (r.status < 500 && !RETRYABLE.has(r.status)) {
@@ -130,8 +131,9 @@ export const api = {
     fd.append('file', file);
     const epoch = connectionEpoch();
     const r = await fetch('/api/upload', { method: 'POST', body: fd });
+    const cutoff = connectionEpoch();
     const result = await r.json();
-    if (r.ok) setOnline(epoch);
+    if (r.ok) setOnline(epoch, cutoff);
     return result;
   },
 };

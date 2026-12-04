@@ -38,9 +38,10 @@ let tasks = [];
 let loadFailed = false;
 let listRequest = 0;
 let lastListSuccess = 0;
-let lastOrderSuccess = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
+let savingOrder = 0;
+let reconcileOrder = false;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
 
@@ -77,6 +78,12 @@ async function load() {
     loadFailed = true;
     render();
   }
+}
+
+function refreshAfterOverlappingWrites() {
+  if (!reconcileOrder || saving || savingOrder || holds.size) return;
+  reconcileOrder = false;
+  void load();
 }
 
 function render() {
@@ -191,6 +198,7 @@ function stopHold(li) {
     li.classList.add('hinting');
     setTimeout(() => li.classList.remove('hinting'), 1800);
   }
+  refreshAfterOverlappingWrites();
 }
 
 const pause = ms => new Promise(r => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms));
@@ -201,12 +209,13 @@ async function finish(li) {
   li.classList.add('charged');
   navigator.vibrate?.(20);
   saving++;
+  if (savingOrder) reconcileOrder = true;
   const cheer = pause(CHEER_MS);
   let ok = false;
   const epoch = connectionEpoch();
   try {
     ok = (await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' })).ok;
-    if (ok) setOnline(epoch);
+    if (ok) setOnline(epoch, connectionEpoch());
   } catch {
     ok = false;
   }
@@ -219,11 +228,12 @@ async function finish(li) {
   if (!ok) {
     li.classList.remove('charged');
     li.querySelector('.meta').replaceChildren(el('span', 'due overdue', "Couldn't mark it done. Try again."));
-    return;
+  } else {
+    lastListSuccess = ++listRequest;
+    tasks = tasks.filter(t => t.id !== id);
+    render();
   }
-  lastListSuccess = ++listRequest;
-  tasks = tasks.filter(t => t.id !== id);
-  render();
+  refreshAfterOverlappingWrites();
 }
 
 // ---- List ----------------------------------------------------------------------
@@ -259,7 +269,8 @@ function renderList() {
 }
 
 async function saveOrder(ids) {
-  const request = ++listRequest;
+  if (savingOrder || saving) reconcileOrder = true;
+  savingOrder++;
   const epoch = connectionEpoch();
   try {
     const r = await fetch('/api/focus/order', {
@@ -268,15 +279,19 @@ async function saveOrder(ids) {
       body: JSON.stringify({ ids }),
     });
     if (!r.ok) throw new Error(String(r.status));
+    const cutoff = connectionEpoch();
+    const listCutoff = ++listRequest;
     const view = await r.json();
-    setOnline(epoch);
-    if (request < lastOrderSuccess) return;
-    lastOrderSuccess = request;
-    // A GET requested before this write completed may still have the old list.
-    showList(view, ++listRequest);
+    setOnline(epoch, cutoff);
+    // Overlapping writes may commit in a different order from their responses.
+    // Otherwise this result supersedes reads started before the commit was confirmed.
+    if (!reconcileOrder) showList(view, listCutoff);
   } catch {
-    await load();
+    if (!reconcileOrder) await load();
     showMessage("Couldn't save the new order. Try again.");
+  } finally {
+    savingOrder--;
+    refreshAfterOverlappingWrites();
   }
 }
 
