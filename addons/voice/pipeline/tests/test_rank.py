@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -42,17 +43,19 @@ class FakeClient:
     def write_ranks(self, ranks, moves=None):
         self.writes.append(ranks)
         self.moves.append(moves)
-        return {"ranked": len(ranks), "skipped": [], "moved": len(moves or []), "movesSkipped": self.gone}
+        skipped_ids = {move["id"] for move in self.gone}
+        moved = sum(move["id"] not in skipped_ids for move in moves or [])
+        return {"ranked": len(ranks), "skipped": [], "moved": moved, "movesSkipped": self.gone}
 
     def filing_log(self):
-        return self.log, "c_logs"
+        return self.log, "c_logs", [self.log] if self.log else []
 
     def update_item(self, item_id, data):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
         self.log["data"] = data
 
-    def add_card(self, canvas_id, kind, data):
+    def add_card(self, canvas_id, kind, data, items):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
         self.log = {"id": "i_log", "type": kind, "canvasId": canvas_id, "data": data}
@@ -236,6 +239,15 @@ def test_nothing_to_rank_writes_nothing_but_the_log_entry():
 
 
 def test_filing_log_records_every_inbox_decision_newest_first_and_keeps_30(monkeypatch):
+    instants = iter(datetime(2026, 12, day, 9, tzinfo=ZoneInfo("UTC")) for day in range(1, 32))
+    monkeypatch.setattr(rank, "datetime", Mock(now=lambda zone: next(instants).astimezone(zone)))
+
+    def nodes(at, lines):
+        return [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": at}]},
+            *[{"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in lines],
+        ]
+
     tasks = [task("seeds", "rest", inbox=True), task("bins", "rest", inbox=True), task("ink", "rest")]
     client = FakeClient(tasks, lists=LISTS)
     files(monkeypatch, ("Garden", "Garden shopping"), (None, "  no list fits  "), None)
@@ -243,35 +255,27 @@ def test_filing_log_records_every_inbox_decision_newest_first_and_keeps_30(monke
     card = client.log
     assert (card["type"], card["canvasId"], card["data"]["title"]) == ("document", "c_logs", "Filing log")
     assert "runs" not in card["data"] and card["data"]["filingLog"] is True  # the doc is the only copy
-    first_at = card["data"]["doc"]["content"][0]["content"][0]["text"]
-    zone = datetime.now(ZoneInfo("America/Chicago")).tzname()
-    assert first_at.endswith(f" {zone}") and len(first_at) == len("2026-11-22 03:00 CST")
+    first_at = "2026-12-01 03:00 CST"
     first_lines = ['Moved "Seeds" to Garden: Garden shopping', 'Left "Bins" in the Inbox: no list fits']
-    first_nodes = [
-        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": first_at}]},
-        *[{"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in first_lines],
-    ]
+    first_nodes = nodes(first_at, first_lines)
     first_text = "\n".join([first_at, *first_lines])
     assert card["data"]["doc"] == {"type": "doc", "content": first_nodes}
     assert card["data"]["text"] == first_text
 
     files(monkeypatch, None, ("Errands", "a bin run"), None)
     assert rank.run(FAKE, client, "one-tier") == 0
-    second_at = card["data"]["doc"]["content"][0]["content"][0]["text"]
+    second_at = "2026-12-02 09:00 UTC"
     second_lines = ['Left "Seeds" in the Inbox: the model gave no answer for it', 'Moved "Bins" to Errands: a bin run']
-    second_nodes = [
-        {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": second_at}]},
-        *[{"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in second_lines],
-    ]
+    second_nodes = nodes(second_at, second_lines)
     second_text = "\n".join([second_at, *second_lines])
     assert card["data"]["doc"] == {"type": "doc", "content": second_nodes + first_nodes}
     assert card["data"]["text"] == f"{second_text}\n\n{first_text}"
 
-    monkeypatch.setattr(rank, "stamp", lambda _: second_at)
     for _ in range(29):  # 31 runs in all
         assert rank.run(FAKE, client, "one-tier") == 0
-    assert card["data"]["doc"] == {"type": "doc", "content": second_nodes * 30}
-    assert card["data"]["text"].split("\n\n") == [second_text] * 30
+    retained = [f"2026-12-{day:02d} 09:00 UTC" for day in range(31, 1, -1)]
+    assert card["data"]["doc"] == {"type": "doc", "content": [node for at in retained for node in nodes(at, second_lines)]}
+    assert card["data"]["text"].split("\n\n") == ["\n".join([at, *second_lines]) for at in retained]
 
 
 def test_filing_log_explains_what_was_left(monkeypatch):
@@ -317,16 +321,21 @@ def test_dry_run_prints_the_log_entry_and_writes_no_log(monkeypatch, capsys):
     assert 'Filing log entry (' in out and '\n  Moved "Seeds" to Garden: Garden shopping' in out
 
 
-def test_a_failed_log_write_is_reported(monkeypatch, capsys):
+@pytest.mark.parametrize("skipped", [False, True])
+def test_a_failed_log_write_reports_committed_moves(monkeypatch, capsys, skipped):
     client = FakeClient([task("seeds", "rest", inbox=True)], lists=LISTS)
     client.fail = "log"
+    if skipped:
+        client.gone = [{"id": "seeds", "reason": "it left the Inbox before the move"}]
     files(monkeypatch, ("Garden", "Garden shopping"))
     assert rank.run(FAKE, client, "one-tier") == 0
-    assert len(client.writes) == 1  # the ranking and the move landed
-    out = capsys.readouterr().out
-    assert '"rank.done"' in out and '"rank.failed"' not in out
-    failed = [json.loads(line) for line in out.splitlines() if '"rank.log_failed"' in line]
-    assert failed[0]["moves"] == ["Seeds -> Garden"]
+    assert len(client.writes) == 1
+    assert client.moves == [[{"id": "seeds", "listId": "i_garden", "reason": "Garden shopping"}]]
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    rank_events = [e for e in events if e["event"].startswith("rank.")]
+    assert [e["event"] for e in rank_events] == ["rank.log_failed", "rank.done"]
+    assert rank_events[0]["moves"] == ([] if skipped else ["Seeds -> Garden"])
+    assert rank_events[1]["filed"] == (0 if skipped else 1)
 
 
 def test_rank_settings_fall_back_to_extract(monkeypatch):

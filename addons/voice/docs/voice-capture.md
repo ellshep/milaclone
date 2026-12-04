@@ -139,10 +139,12 @@ typed again is a new task and can be.
 
 Each run then writes the **Filing log**, a document card in **Home → Logs**: the
 run's time and, for every Inbox task it considered, where it moved or why it
-stayed. Newest run first, the last 30 kept. The first run moves the existing
-card there with its history and enables agent access on the Logs board. The dry
-run prints the planned moves as
-`→ List: task - reason` and the log entry it would write, and writes neither. The ranker rewrites the whole card each night, so edits to it don't last:
+stayed. Newest run first, the last 30 kept. The ranker moves the existing card
+and its history to the oldest Logs board on Home. It enables agent access when
+it first uses that board. If the owner later chooses **Block Agents**, the
+ranker keeps writing the log with access blocked, even if it recreates the card.
+The dry run prints the planned moves as `→ List: task - reason` and the log entry
+it would write. The ranker rebuilds the log document on every live run, so
 text above the first run, lists and quotes are dropped.
 
 To undo a move: "Back to Inbox" comes with the focus page's row menu (F4.3 in

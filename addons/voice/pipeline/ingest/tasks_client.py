@@ -80,28 +80,31 @@ class TasksClient:
         """The Home note headed "Focus priorities", or None."""
         return self._call("GET", "/api/tasks/priorities").get("text")
 
-    def filing_log(self) -> tuple[dict | None, str]:
-        """Find or create the Logs board on Home and return its marked log and id.
-        On first use, move the original card off Home rather than copying it."""
-        def marked(items):
-            return next((it for it in items if it.get("type") == "document"
-                         and (it.get("data") or {}).get("filingLog")), None)
+    def filing_log(self) -> tuple[dict | None, str, list[dict]]:
+        """Return the original log, destination canvas ID, and items for placement."""
+        def created(item):
+            return item["createdAt"], item["id"]
 
         home = self._call("GET", "/api/root")["rootCanvasId"]
         home_items = self._call("GET", f"/api/canvas/{home}").get("items", [])
-        boards = (it for it in home_items if it.get("type") == "board" and it.get("_childTitle") == "Logs")
-        board = min(boards, key=lambda it: (it["createdAt"], it["id"]), default=None)
-        if board is None:
-            board = self.add_card(home, "board", {"title": "Logs"})
+        boards = sorted((it for it in home_items if it.get("type") == "board" and it.get("_childTitle") == "Logs"),
+                        key=created)
+        board = boards[0] if boards else self.add_card(home, "board", {"title": "Logs"}, home_items)
         logs = board["data"]["childCanvasId"]
-        if not board.get("_childAgentAccess"):
-            self._call("PATCH", f"/api/canvas/{logs}", json={"agentAccess": True})
+        if board["data"].get("agentAccessInitializedFor") != logs:
+            self._call("PATCH", f"/api/item/{board['id']}", json={"initializeAgentAccessFor": logs})
         items = self._call("GET", f"/api/canvas/{logs}").get("items", [])
-        card = marked(items)
-        if card is None and (legacy := marked(home_items)) is not None:
-            card = self._call("POST", f"/api/item/{legacy['id']}/move",
+        candidates = home_items + items
+        for other in boards[1:]:
+            canvas_id = other["data"]["childCanvasId"]
+            candidates.extend(self._call("GET", f"/api/canvas/{canvas_id}").get("items", []))
+        card = min((it for it in candidates if it.get("type") == "document"
+                    and isinstance(it.get("data"), dict) and it["data"].get("filingLog") is True),
+                   key=created, default=None)
+        if card and card["canvasId"] != logs:
+            card = self._call("POST", f"/api/item/{card['id']}/move",
                               json={"canvasId": logs, **self._card_position(items)})
-        return card, logs
+        return card, logs, items
 
     def update_item(self, item_id: str, data: dict) -> dict:
         return self._call("PATCH", f"/api/item/{item_id}", json={"data": data})
@@ -113,8 +116,7 @@ class TasksClient:
                     default=20)
         return {"x": right + 40, "y": 60}
 
-    def add_card(self, canvas_id: str, kind: str, data: dict) -> dict:
-        items = self._call("GET", f"/api/canvas/{canvas_id}").get("items", [])
+    def add_card(self, canvas_id: str, kind: str, data: dict, items: list[dict]) -> dict:
         return self._call("POST", "/api/item", json={"canvasId": canvas_id, "type": kind, "w": 320,
                                                       "data": data, **self._card_position(items)})
 

@@ -244,7 +244,16 @@ router.patch('/api/item/:id', (req, res) => {
     it.data = toRich(rest);
   }
 
+  const isBoard = it.type === 'board' && it.data && it.data.childCanvasId;
   db.transaction(() => {
+    if (isBoard && b.initializeAgentAccessFor === isBoard && it.data.agentAccessInitializedFor !== isBoard) {
+      const c = stmt.getCanvas.get(isBoard);
+      if (c) {
+        c.agentAccess = 1;
+        stmt.updateCanvas.run(c);
+        it.data.agentAccessInitializedFor = c.id;
+      }
+    }
     if (childCanvas) {
       if (b.color !== undefined) childCanvas.color = b.color;
       if (title != null) childCanvas.title = String(title).slice(0, 200);

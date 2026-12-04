@@ -256,18 +256,35 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
 
 
 def _node_text(node: dict) -> str:
-    return "".join(c.get("text", "") for c in node.get("content") or [])
+    content = node.get("content", [])
+    if not isinstance(content, list):
+        raise ValueError("invalid Filing log inline content")
+    parts = []
+    for inline in content:
+        if not isinstance(inline, dict) or not isinstance(inline.get("type"), str) or not inline["type"]:
+            raise ValueError("invalid Filing log inline node")
+        text = inline.get("text", "")
+        if not isinstance(text, str) or (inline["type"] == "text" and not text):
+            raise ValueError("invalid Filing log text")
+        parts.append(text)
+    return "".join(parts)
 
 
 def log_runs(doc: dict | None) -> list[dict]:
-    """The runs back out of the log's doc: each level-2 heading starts a run, the
+    """The runs back out of the log's doc: each heading starts a run, the
     paragraphs under it are its lines. The doc is the only copy (no separate runs)."""
+    if not isinstance(doc, dict) or doc.get("type") != "doc" or not isinstance(doc.get("content"), list):
+        raise ValueError("invalid Filing log document")
     runs = []
-    for node in (doc or {}).get("content") or []:
-        if node.get("type") == "heading":
+    for node in doc["content"]:
+        if not isinstance(node, dict) or not isinstance(node.get("type"), str) or not node["type"]:
+            raise ValueError("invalid Filing log block")
+        if node["type"] == "heading":
             runs.append({"at": _node_text(node), "lines": []})
-        elif node.get("type") == "paragraph" and runs and _node_text(node):
-            runs[-1]["lines"].append(_node_text(node))
+        elif node["type"] == "paragraph":
+            text = _node_text(node)
+            if runs and text:
+                runs[-1]["lines"].append(text)
     return runs
 
 
@@ -299,13 +316,13 @@ def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) 
     """Adds `entry` on top of the marked Filing log in Logs, keeping the last
     LOG_RUNS. If logging fails, report the moves that landed without a log entry."""
     try:
-        card, logs = client.filing_log()
+        card, logs, items = client.filing_log()
         runs = log_runs(card["data"].get("doc")) if card else []
         data = log_card([entry, *runs][:LOG_RUNS])
         if card:
             client.update_item(card["id"], data)
         else:
-            client.add_card(logs, "document", data)
+            client.add_card(logs, "document", data, items)
     except (TaskAPIError, ValueError) as e:
         log("rank.log_failed", error=str(e), moves=moves or [])
 
@@ -363,6 +380,7 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
         moves, decisions = plan_moves(tasks, result.data, lists)
         note = "" if lists or not any(fileable(t) for t in tasks) else "No list is labelled Filing."
         if dry_run:
+            filed_count = len(moves)
             after = top3(predict(view["tasks"], ranks))
             titles = {t["id"]: t.get("text", "") for t in tasks}
             for r in ranks:
@@ -374,6 +392,7 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
             print(f"Filing log entry ({stamp(tz)}):", *log_lines(decisions, note), sep="\n  ")
         else:
             written = client.write_ranks(ranks, moves)
+            filed_count = written["moved"]
             # The app refuses a move whose task changed since the focus view was read, and says why.
             gone = {s.get("id"): s.get("reason") or "skipped" for s in written.get("movesSkipped") or []}
             for d in decisions:
@@ -390,7 +409,7 @@ def run(cfg: StepConfig, client: TasksClient, mode: str, *, dry_run: bool = Fals
         log("rank.failed", dry_run=dry_run, error=str(e))
         return 1
     log("rank.done", dry_run=dry_run, provider=result.provider, model=result.model, tasks=len(tasks),
-        ranked=len(ranks), moves=sum(1 for r in ranks if r["rankNudge"]), filed=len(moves), input_tokens=result.input_tokens,
+        ranked=len(ranks), moves=sum(1 for r in ranks if r["rankNudge"]), filed=filed_count, input_tokens=result.input_tokens,
         output_tokens=result.output_tokens, cost_usd=cost(result.model, result.input_tokens, result.output_tokens),
         before=before, after=after)
     return 0
