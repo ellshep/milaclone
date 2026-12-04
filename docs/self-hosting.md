@@ -200,12 +200,16 @@ version you are starting. This applies to the
 [R6 move history](focus-redesign.md#decisions). If there is no compatible
 snapshot, keep running the newer app.
 
-On startup R6 converts and removes the flat move fields in live and
-trashed to-do lists. Before rewriting any affected lists, it
-takes a consistent `board.pre-moves-*.db` snapshot in the data directory
-(`/data` in Docker). Lists without legacy move fields are left alone. If no
-lists qualify, startup skips this snapshot. Use an earlier backup if the R6
-snapshot is too recent for the version you are restoring.
+On first startup with R6, the app converts the flat move fields in live and
+trashed to-do lists. Older imports could also carry a `moved` field that the
+old app did not recognize as move history. The upgrade discards that field
+from live data and uses only the flat fields for history. Before rewriting
+any lists, the app takes a consistent `board.pre-moves-*.db` snapshot in the
+data directory (`/data` in Docker), including the original imported fields.
+If no lists need changes, startup skips the snapshot. The app records the
+upgrade in the database so later restarts leave new move records alone. Use
+an earlier backup if the R6 snapshot is too recent for the version you are
+restoring.
 
 1. Pause automatic deploys and wait for any active deploy to finish. With
    systemd, stop `milaclone-deploy.timer` and wait until

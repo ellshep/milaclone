@@ -129,8 +129,10 @@ plus the whole Focus priorities note.
 Nightly filing: when there are lists labelled **Filing** (see Filing above), the
 same model call may file Inbox tasks into the one Filing list that clearly
 fits, with a reason, at most 10 a night. The ranker takes the first 40 eligible
-Inbox tasks among those sent for ranking. The app rechecks eligibility when
-it saves the moves in the same transaction as the ranking. See
+Inbox tasks among those sent for ranking. When saving, the app skips a move
+if the task is gone, is no longer in the Inbox, was last moved by a client
+other than the ranker, or is already in the destination list. The app saves
+moves in the same transaction as the ranking. See
 [`PUT /api/tasks/rank`](../../../docs/task-api.md#put-apitasksrank--write-the-nightly-ranking).
 
 Follow the [coordinated upgrade procedure](../../../docs/self-hosting.md#upgrade-move-history-with-voice-enabled)
