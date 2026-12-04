@@ -114,8 +114,8 @@ function currentDoneRow(row) {
 }
 
 function showList(view, request, { batch, reconciling = false }) {
-  if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
+  if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
   if (reconciling && busyForReconciliation()) {
     deferredList = { view, request, batch };
     return;
@@ -157,10 +157,11 @@ async function load({ reconciling = false, manual = false } = {}) {
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
-    if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
+    const cutoff = manual ? appliedListRequest : lastListSuccess;
+    if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
     const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < lastListSuccess);
-    if (committedOrder.committedAt > appliedListRequest && (committedOrder.unordered || recoveryNeedsSnapshot)) {
-      showOrderRefreshFailure();
+    if (request >= lastListSuccess && committedOrder.committedAt > appliedListRequest) {
+      if (committedOrder.unordered || recoveryNeedsSnapshot) showOrderRefreshFailure();
     }
     if (reconciling) {
       reconciliationRequest = 0;
@@ -169,8 +170,7 @@ async function load({ reconciling = false, manual = false } = {}) {
     }
     if (!manual && loadFailed === false && (preserveList || writingDone)) return;
     loadFailed = true;
-    if (tasks.length) renderMessage();
-    else render();
+    return tasks.length ? renderMessage() : render();
   }
 }
 

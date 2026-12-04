@@ -149,44 +149,59 @@ test('Focus retains rows after a second commit in the same batch when reads fail
   }
 });
 
-test('a failed Focus refresh preserves the remaining task while Done is pending', async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
-  await page.goto('/focus');
-  const done = page.getByRole('button', { name: `Hold to finish: ${books.text}` });
-  const refresh = page.getByRole('button', { name: 'Refresh' });
-  await expect(done).toBeVisible();
+for (const doneHeadersFirst of [false, true]) {
+  const first = doneHeadersFirst ? 'Done headers first' : 'Refresh failure first';
+  test(`a failed Focus refresh preserves the remaining task (${first})`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+    await page.goto('/focus');
+    const done = page.getByRole('button', { name: `Hold to finish: ${books.text}` });
+    const refresh = page.getByRole('button', { name: 'Refresh' });
+    await expect(done).toBeVisible();
 
-  const refreshing = Promise.withResolvers();
-  const finishing = Promise.withResolvers();
-  await page.route(focusRead, route => refreshing.resolve(route));
-  await page.route(`**/api/focus/${books.id}/done`, route => finishing.resolve(route));
-  const [outcome] = await watchFocusRead(page);
-  await refresh.click();
-  const read = await refreshing.promise;
-  await done.evaluate(button => button.click());
-  const write = await finishing.promise;
+    const refreshing = Promise.withResolvers();
+    const finishing = Promise.withResolvers();
+    await page.route(focusRead, route => refreshing.resolve(route));
+    const donePath = `/api/focus/${books.id}/done`;
+    await page.route(`**${donePath}`, route => finishing.resolve(route));
+    const [doneBody] = await holdResponseBodies(page, donePath);
+    const [outcome] = await watchFocusRead(page);
+    await refresh.click();
+    const read = await refreshing.promise;
+    await done.evaluate(button => button.click());
+    const write = await finishing.promise;
+    const titles = page.locator('#three .title');
+    const confirmDone = async () => {
+      await write.fulfill({ json: { ok: true } });
+      await doneBody.reading;
+    };
+    if (doneHeadersFirst) {
+      await confirmDone();
+      await expect(titles).toHaveText([rent.text]);
+    }
 
-  await read.fulfill({ ...unavailable, headers: outcome.headers });
-  await outcome.handled;
-  const banner = page.locator('#offline-banner');
-  await expect(banner).toBeVisible();
-  const titles = page.locator('#three .title');
-  await expect(titles).toHaveText([books.text, rent.text]);
-  await write.fulfill({ json: { ok: true } });
-  await expect(titles).toHaveText([rent.text]);
-  await expect(banner).toBeHidden();
-  const retry = page.getByText("Can't reach the board. Use refresh to try again.");
-  await expect(retry).toBeVisible();
-  await refresh.evaluate(button => button.blur());
-  await page.mouse.move(-10, -10);
-  await expect(refresh).toHaveCSS('opacity', '1');
+    await read.fulfill({ ...unavailable, headers: outcome.headers });
+    await outcome.handled;
+    const banner = page.locator('#offline-banner');
+    await expect(banner).toBeVisible();
+    await expect(titles).toHaveText(doneHeadersFirst ? [rent.text] : [books.text, rent.text]);
+    if (!doneHeadersFirst) await confirmDone();
+    doneBody.release();
+    await doneBody.settled;
+    await expect(titles).toHaveText([rent.text]);
+    await expect(banner).toBeHidden();
+    const retry = page.getByText("Can't reach the board. Use refresh to try again.");
+    await expect(retry).toBeVisible();
+    await refresh.evaluate(button => button.blur());
+    await page.mouse.move(-10, -10);
+    await expect(refresh).toHaveCSS('opacity', '1');
 
-  await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent, milk] } }), { times: 1 });
-  await refresh.click();
-  await expect(titles).toHaveText([rent.text, milk.text]);
-  await expect(retry).toBeHidden();
-});
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent, milk] } }), { times: 1 });
+    await refresh.click();
+    await expect(titles).toHaveText([rent.text, milk.text]);
+    await expect(retry).toBeHidden();
+  });
+}
 
 test('a Focus refresh sent before an order rejection keeps that rejection visible', async ({ page }) => {
   const reordered = [{ ...rent, tier: 'placed' }, books];
