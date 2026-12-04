@@ -255,36 +255,49 @@ def log_lines(decisions: list[dict], note: str = "") -> list[str]:
     return [line(d) for d in decisions]
 
 
-def _node_text(node: dict) -> str:
+_LOG_INLINE = ("text", "hardBreak")
+_LOG_BLOCKS = ("heading", "paragraph", "blockquote", "codeBlock", "horizontalRule", "bulletList", "orderedList", "taskList")
+_LOG_CHILDREN = {
+    "heading": _LOG_INLINE, "paragraph": _LOG_INLINE, "codeBlock": ("text",),
+    "blockquote": _LOG_BLOCKS, "listItem": _LOG_BLOCKS, "taskItem": _LOG_BLOCKS,
+    "bulletList": ("listItem",), "orderedList": ("listItem",), "taskList": ("taskItem",),
+}
+_LOG_CONTAINERS = ("blockquote", "listItem", "taskItem", "bulletList", "orderedList", "taskList")
+
+
+def _node_text(node: object, allowed: tuple[str, ...]) -> str:
+    if not isinstance(node, dict) or node.get("type") not in allowed:
+        raise ValueError("invalid Filing log node")
+    kind = node["type"]
     content = node.get("content", [])
-    if not isinstance(content, list):
-        raise ValueError("invalid Filing log inline content")
-    parts = []
-    for inline in content:
-        if not isinstance(inline, dict) or not isinstance(inline.get("type"), str) or not inline["type"]:
-            raise ValueError("invalid Filing log inline node")
-        text = inline.get("text", "")
-        if not isinstance(text, str) or (inline["type"] == "text" and not text):
+    if not isinstance(content, list) or (kind in _LOG_CONTAINERS and not content):
+        raise ValueError("invalid Filing log node content")
+    if kind == "text":
+        text = node.get("text")
+        if not isinstance(text, str) or not text or content:
             raise ValueError("invalid Filing log text")
-        parts.append(text)
-    return "".join(parts)
+        return text
+    if "text" in node:
+        raise ValueError("invalid Filing log text")
+    text = "".join(_node_text(child, _LOG_CHILDREN.get(kind, ())) for child in content)
+    if kind in ("listItem", "taskItem") and content[0]["type"] != "paragraph":
+        raise ValueError("invalid Filing log list item")
+    return text
 
 
 def log_runs(doc: dict | None) -> list[dict]:
     """The runs back out of the log's doc: each heading starts a run, the
     paragraphs under it are its lines. The doc is the only copy (no separate runs)."""
-    if not isinstance(doc, dict) or doc.get("type") != "doc" or not isinstance(doc.get("content"), list):
+    if (not isinstance(doc, dict) or doc.get("type") != "doc" or "text" in doc
+            or not isinstance(doc.get("content"), list) or not doc["content"]):
         raise ValueError("invalid Filing log document")
     runs = []
     for node in doc["content"]:
-        if not isinstance(node, dict) or not isinstance(node.get("type"), str) or not node["type"]:
-            raise ValueError("invalid Filing log block")
+        text = _node_text(node, _LOG_BLOCKS)
         if node["type"] == "heading":
-            runs.append({"at": _node_text(node), "lines": []})
-        elif node["type"] == "paragraph":
-            text = _node_text(node)
-            if runs and text:
-                runs[-1]["lines"].append(text)
+            runs.append({"at": text, "lines": []})
+        elif node["type"] == "paragraph" and runs and text:
+            runs[-1]["lines"].append(text)
     return runs
 
 
@@ -317,13 +330,14 @@ def write_log(client: TasksClient, entry: dict, moves: list[str] | None = None) 
     LOG_RUNS. If logging fails, report the moves that landed without a log entry."""
     try:
         card, logs, items = client.filing_log()
-        runs = log_runs(card["data"].get("doc")) if card else []
+        stored = card.get("data") if card else None
+        runs = log_runs(stored.get("doc") if isinstance(stored, dict) else None) if card else []
         data = log_card([entry, *runs][:LOG_RUNS])
         if card:
             client.update_item(card["id"], data)
         else:
-            client.add_card(logs, "document", data, items)
-    except (TaskAPIError, ValueError) as e:
+            client.add_filing_card(logs, "document", data, items)
+    except (TaskAPIError, ValueError, RecursionError) as e:
         log("rank.log_failed", error=str(e), moves=moves or [])
 
 

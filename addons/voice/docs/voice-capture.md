@@ -140,9 +140,10 @@ typed again is a new task and can be.
 Each run then writes the **Filing log**, a document card in **Home → Logs**: the
 run's time and, for every Inbox task it considered, where it moved or why it
 stayed. Newest run first, the last 30 kept. The ranker moves the existing card
-and its history to the oldest Logs board on Home. It enables agent access when
-it first uses that board. If the owner later chooses **Block Agents**, the
-ranker keeps writing the log with access blocked, even if it recreates the card.
+and its history to the oldest Logs board on Home if that board already allows
+agents. If the board is blocked and the ranker has never used it, the ranker
+creates a separate, empty Logs board with agent access. Later runs reuse that
+destination even if the owner chooses **Block Agents** or deletes the log card.
 The dry run prints the planned moves as `→ List: task - reason` and the log entry
 it would write. The ranker rebuilds the log document on every live run, so
 text above the first run, lists and quotes are dropped.

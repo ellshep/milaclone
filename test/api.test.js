@@ -1142,35 +1142,6 @@ test('agentAccess is off by default, toggles through PATCH /api/canvas and shows
   await send('DELETE', '/api/item/' + board.id);
 });
 
-test('initializing agent access is safe to retry after the owner blocks agents', async () => {
-  const canvasId = await root();
-  const board = (await send('POST', '/api/item', { canvasId, type: 'board', data: { title: 'Logs' } })).body;
-  const childId = board.data.childCanvasId;
-  const boardPath = '/api/item/' + board.id;
-  const childPath = '/api/canvas/' + childId;
-  const initialize = { initializeAgentAccessFor: childId };
-  assert.equal((await send('PATCH', boardPath, initialize)).status, 200);
-  assert.equal((await get(childPath)).body.canvas.agentAccess, true);
-
-  assert.equal((await send('PATCH', childPath, { agentAccess: false })).body.agentAccess, false);
-  assert.equal((await send('PATCH', boardPath, initialize)).status, 200);
-  assert.equal((await get(childPath)).body.canvas.agentAccess, false);
-
-  const copy = (await send('POST', boardPath + '/copy', { canvasId })).body;
-  const copyChildId = copy.data.childCanvasId;
-  await send('PATCH', '/api/item/' + copy.id, initialize);
-  assert.equal((await get('/api/canvas/' + copyChildId)).body.canvas.agentAccess, false);
-  assert.equal(
-    (await send('PATCH', '/api/item/' + copy.id, { initializeAgentAccessFor: copyChildId })).status,
-    200
-  );
-  assert.equal((await get('/api/canvas/' + copyChildId)).body.canvas.agentAccess, true);
-  assert.equal((await get(childPath)).body.canvas.agentAccess, false);
-
-  await send('DELETE', '/api/item/' + copy.id);
-  await send('DELETE', boardPath);
-});
-
 test('an agent card exports its name and persona like the other text-bearing cards', async () => {
   const canvasId = await root();
   const board = (await send('POST', '/api/item', { canvasId, type: 'board', data: { title: 'Agent export' } })).body;

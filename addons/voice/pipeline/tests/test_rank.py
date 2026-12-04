@@ -55,7 +55,7 @@ class FakeClient:
             raise TaskAPIError("board HTTP 500")
         self.log["data"] = data
 
-    def add_card(self, canvas_id, kind, data, items):
+    def add_filing_card(self, canvas_id, kind, data, items):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
         self.log = {"id": "i_log", "type": kind, "canvasId": canvas_id, "data": data}

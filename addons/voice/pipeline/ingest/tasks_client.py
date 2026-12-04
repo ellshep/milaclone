@@ -85,22 +85,40 @@ class TasksClient:
         def created(item):
             return item["createdAt"], item["id"]
 
-        home = self._call("GET", "/api/root")["rootCanvasId"]
+        def marked(items):
+            return min((it for it in items if it.get("type") == "document"
+                        and isinstance(it.get("data"), dict) and it["data"].get("filingLog") is True),
+                       key=created, default=None)
+
+        root = self._call("GET", "/api/root", params={"filingLog": "true"})
+        home = root["rootCanvasId"]
+        tracked = root.get("filingLog")
         home_items = self._call("GET", f"/api/canvas/{home}").get("items", [])
-        boards = sorted((it for it in home_items if it.get("type") == "board" and it.get("_childTitle") == "Logs"),
-                        key=created)
-        board = boards[0] if boards else self.add_card(home, "board", {"title": "Logs"}, home_items)
+        boards = [it for it in home_items if it.get("type") == "board"]
+        managed = {it["data"]["childCanvasId"] for it in boards if it.get("_filingLogDestination")}
+        named = sorted((it for it in boards if it.get("_childTitle") == "Logs"), key=created)
+        board = named[0] if named else None
+        if board and not (board.get("_childAgentAccess") or board.get("_filingLogDestination")):
+            board = next((it for it in named if it.get("_filingLogDestination")), None)
+        if board is None:
+            board = self.add_filing_card(home, "board", {"title": "Logs"}, home_items)
         logs = board["data"]["childCanvasId"]
-        if board["data"].get("agentAccessInitializedFor") != logs:
-            self._call("PATCH", f"/api/item/{board['id']}", json={"initializeAgentAccessFor": logs})
         items = self._call("GET", f"/api/canvas/{logs}").get("items", [])
-        candidates = home_items + items
-        for other in boards[1:]:
-            canvas_id = other["data"]["childCanvasId"]
-            candidates.extend(self._call("GET", f"/api/canvas/{canvas_id}").get("items", []))
-        card = min((it for it in candidates if it.get("type") == "document"
-                    and isinstance(it.get("data"), dict) and it["data"].get("filingLog") is True),
-                   key=created, default=None)
+        card = marked(home_items)
+        if not card and tracked:
+            source = tracked["canvasId"]
+            source_items = items if source == logs else []
+            if source != logs and source in managed:
+                source_items = self._call("GET", f"/api/canvas/{source}").get("items", [])
+            card = next((it for it in source_items if it["id"] == tracked["id"] and it["type"] == "document"), None)
+        elif not card:
+            card = marked(items)
+        remember = card and (not tracked or card["id"] != tracked["id"])
+        if remember or not board.get("_filingLogDestination"):
+            body = {"filingLog": True}
+            if remember:
+                body["filingLogItemId"] = card["id"]
+            self._call("PATCH", f"/api/item/{board['id']}", json=body)
         if card and card["canvasId"] != logs:
             card = self._call("POST", f"/api/item/{card['id']}/move",
                               json={"canvasId": logs, **self._card_position(items)})
@@ -116,9 +134,9 @@ class TasksClient:
                     default=20)
         return {"x": right + 40, "y": 60}
 
-    def add_card(self, canvas_id: str, kind: str, data: dict, items: list[dict]) -> dict:
+    def add_filing_card(self, canvas_id: str, kind: str, data: dict, items: list[dict]) -> dict:
         return self._call("POST", "/api/item", json={"canvasId": canvas_id, "type": kind, "w": 320,
-                                                      "data": data, **self._card_position(items)})
+                                                      "data": data, "filingLog": True, **self._card_position(items)})
 
     def write_ranks(self, ranks: list[dict], moves: list[dict] | None = None) -> dict:
         """One transaction on the app's side: all of it lands or none does,
