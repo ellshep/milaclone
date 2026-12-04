@@ -43,14 +43,10 @@ export function setOffline(epoch) {
   showStatus('Offline — changes will save when you reconnect. Keep this tab open.');
 }
 
-function confirmRecovery(epoch) {
-  confirmedEpoch = epoch;
-  showStatus('');
-}
-
 export function setOnline(epoch = connectionEpoch()) {
   if (epoch < Math.max(confirmedEpoch, failedEpoch)) return;
-  confirmRecovery(epoch);
+  confirmedEpoch = epoch;
+  showStatus('');
 }
 
 export async function readJSON(url, { requireOk = false } = {}) {

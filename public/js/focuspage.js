@@ -38,6 +38,7 @@ let tasks = [];
 let loadFailed = false;
 let listRequest = 0;
 let lastListSuccess = 0;
+let lastOrderSuccess = 0;
 const holds = new Map(); // task id → { at, timer } while its ring is held down
 let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
 
@@ -220,6 +221,7 @@ async function finish(li) {
     li.querySelector('.meta').replaceChildren(el('span', 'due overdue', "Couldn't mark it done. Try again."));
     return;
   }
+  lastListSuccess = ++listRequest;
   tasks = tasks.filter(t => t.id !== id);
   render();
 }
@@ -268,7 +270,10 @@ async function saveOrder(ids) {
     if (!r.ok) throw new Error(String(r.status));
     const view = await r.json();
     setOnline(epoch);
-    showList(view, request);
+    if (request < lastOrderSuccess) return;
+    lastOrderSuccess = request;
+    // A GET requested before this write completed may still have the old list.
+    showList(view, ++listRequest);
   } catch {
     await load();
     showMessage("Couldn't save the new order. Try again.");

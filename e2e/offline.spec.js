@@ -111,31 +111,45 @@ test('announces a failed Search read inside the active dialog', async ({ page, c
   expect(node.attributes.slice(id, id + 2)).toEqual(['id', 'offline-banner']);
 });
 
-test('a Focus order response replaces the failed-load prompt with its task list', async ({ page }) => {
-  const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
-  await page.route('**/api/focus?limit=all', route => route.fulfill({ json: { tasks: [task] } }));
-  await page.goto('/focus#list');
-  await expect(page.getByText(task.text, { exact: true })).toBeVisible();
+// #243: a committed order save supersedes a refresh issued before it completes.
+for (const outcome of ['failed', 'pre-commit']) {
+  test(`a Focus order response supersedes a ${outcome} refresh`, async ({ page }) => {
+    const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
+    const current = { ...task, text: 'Return the library books on Friday' };
+    const path = '**/api/focus?limit=all';
+    await page.route(path, route => route.fulfill({ json: { tasks: [task] } }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset' });
+    await expect(reset).toBeVisible();
 
-  const started = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  await page.route('**/api/focus/order', async route => {
-    started.resolve();
-    await release.promise;
-    await route.fulfill({ json: { tasks: [{ ...task, tier: 'queue' }] } });
+    const started = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    await page.route('**/api/focus/order', async route => {
+      started.resolve();
+      await release.promise;
+      await route.fulfill({ json: { tasks: [{ ...current, tier: 'queue' }] } });
+    });
+    await reset.click();
+    await started.promise;
+    await page.route(path, route =>
+      outcome === 'failed'
+        ? route.fulfill({ status: 503, json: { error: 'Service unavailable' } })
+        : route.fulfill({ json: { tasks: [current] } })
+    );
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    const title = page.getByText(current.text, { exact: true });
+    if (outcome === 'failed') await expect(page.locator('#empty')).toContainText('Use refresh to try again.');
+    else {
+      await expect(title).toBeVisible();
+      await expect(reset).toBeVisible();
+    }
+    release.resolve();
+
+    await expect(title).toBeVisible();
+    await expect(page.locator('#empty')).toBeHidden();
+    await expect(reset).toBeHidden();
   });
-  await page.getByRole('button', { name: 'Reset' }).click();
-  await started.promise;
-  await page.route('**/api/focus?limit=all', route =>
-    route.fulfill({ status: 503, json: { error: 'Service unavailable' } })
-  );
-  await page.getByRole('button', { name: 'Refresh' }).click();
-  await expect(page.locator('#empty')).toContainText('Use refresh to try again.');
-  release.resolve();
-
-  await expect(page.getByText(task.text, { exact: true })).toBeVisible();
-  await expect(page.locator('#empty')).toBeHidden();
-});
+}
 
 test('an older failed Focus refresh does not replace a newer order result', async ({ page }) => {
   const task = { id: 'return-books', text: 'Return the library books', listTitle: 'Library', tier: 'placed' };
