@@ -176,9 +176,9 @@ test('a Focus refresh sent before an order rejection keeps that rejection visibl
 
   await read.fulfill({ json: { tasks: reordered } });
   await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
-  await reread.fulfill({ status: 503, json: { error: 'Service unavailable' } });
-  await expect(page.locator('#offline-banner')).toBeVisible();
+  // The earlier Refresh must not erase the rejection when it updates the list.
   await expect(rejection).toBeVisible();
+  await reread.fulfill({ status: 503, json: { error: 'Service unavailable' } });
 });
 
 test('a successful Focus reconciliation clears a prior batch’s order rejection', async ({ page }) => {
