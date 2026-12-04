@@ -71,6 +71,53 @@ test('Focus defers swapping two captured Done rings until their holds end', asyn
   expect(doneRequests).toEqual([]);
 });
 
+test('Focus ignores a canceled touch when another touch is dragging', async ({ page }) => {
+  const initial = [books, rent, milk];
+  const refreshed = [books, milk, rent];
+  const reordered = [{ ...milk, tier: 'placed' }, books, rent];
+  const writes = [];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks: initial } }));
+  await page.route('**' + orderWrite, route => {
+    writes.push(route.request().postDataJSON());
+    return route.fulfill({ json: { tasks: reordered } });
+  });
+  await page.goto('/focus#list');
+  const titles = page.locator('#list .row-title');
+  await expect(titles).toHaveText(initial.map(task => task.text));
+
+  const refreshing = Promise.withResolvers();
+  await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  const refresh = await refreshing.promise;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const row = task => page.getByRole('listitem').filter({ hasText: task.text });
+  const gripPoint = async (task, id) => {
+    const { x, y, width, height } = await row(task).locator('.grip').boundingBox();
+    return { id, x: x + width / 2, y: y + height / 2 };
+  };
+  const first = await gripPoint(books, 0);
+  await touch('touchStart', first);
+  await expect(row(books)).toHaveClass(/dragging/);
+  await refresh.fulfill({ json: { tasks: refreshed } });
+  await expect(titles).toHaveText(refreshed.map(task => task.text));
+  await expect(page.locator('#list .dragging')).toHaveCount(0);
+
+  const second = await gripPoint(milk, 1);
+  await touch('touchStart', second);
+  const target = await row(books).boundingBox();
+  await touch('touchMove', { ...second, x: target.x + target.width / 2, y: target.y + 4 });
+  await expect(row(books)).toHaveClass(/drop-before/);
+  await touch('touchEnd', first);
+  await expect(row(milk)).toHaveClass(/dragging/);
+  expect(writes).toEqual([]);
+
+  await touch('touchEnd');
+  await expect(titles).toHaveText(reordered.map(task => task.text));
+  expect(writes).toEqual([{ ids: [milk.id, books.id] }]);
+});
+
 test('Focus warns that the displayed order is stale after an overlapping save cannot be reread', async ({ page }) => {
   const resetOrder = [milk, rent, { ...books, tier: 'queue' }];
   let tasks = [books, milk, rent];

@@ -76,13 +76,17 @@ export function attachFocusDrag(listEl, { onDrop, onEnd }) {
     drag.raf = requestAnimationFrame(scrollFrame);
   });
   listEl.addEventListener('pointermove', e => {
-    if (!drag) return;
+    if (e.pointerId !== drag?.pointerId) return;
     drag.x = e.clientX;
     drag.y = e.clientY;
     trackDrag();
   });
-  listEl.addEventListener('pointerup', () => endDrag(true));
-  listEl.addEventListener('pointercancel', () => endDrag(false));
+  listEl.addEventListener('pointerup', e => {
+    if (e.pointerId === drag?.pointerId) endDrag(true);
+  });
+  listEl.addEventListener('pointercancel', e => {
+    if (e.pointerId === drag?.pointerId) endDrag(false);
+  });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') endDrag(false);
   });
