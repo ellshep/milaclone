@@ -139,15 +139,15 @@ typed again is a new task and can be.
 
 Each run then writes the **Filing log**, a document card in **Home → Logs**: the
 run's time and, for every Inbox task it considered, where it moved or why it
-stayed. Newest run first, the last 30 kept. The ranker moves the existing card
-and its history to the oldest Logs board on Home if that board already allows
-agents. An ordinary destination follows that rule when the oldest board changes.
-If the oldest board is blocked and the ranker has never used it, the ranker
-creates a separate Logs board with agent access and reuses it while it remains
-a Logs board on Home. If the owner chooses **Block Agents** on the selected
-board, the ranker keeps updating the same card there through renaming or nesting
-until the owner allows agents again. Logging pauses while the original card is
-in Trash. Restoring it resumes the same log, and emptying Trash permits a new one.
+stayed. Newest run first, the last 30 kept. Normally the ranker moves the
+existing card and its history to the oldest Logs board on Home. If that board
+blocks agents, the ranker leaves it untouched and uses a separate Logs board
+with agent access. It creates the separate board as needed and reuses it while
+it remains a Logs board on Home. A board where the owner has chosen **Block
+Agents** takes priority if it is already the selected destination. The ranker
+keeps updating the same card there through renaming or nesting until the owner
+allows agents again. Logging pauses while the original card is in Trash.
+Restoring it resumes the same log, and emptying Trash permits a new one.
 The dry run prints the planned moves as `→ List: task - reason` and the log entry
 it would write. Run headings contain the generated timestamp, and each new
 decision occupies one paragraph with line breaks in its fields folded into

@@ -110,12 +110,13 @@ with every add-on off. A box is ticked when its acceptance test lands.
     read: the run's time, and for every Inbox task it considered, the decision
     (moved to which list, or left in the Inbox) and the reason. It is board
     content, written through the board's HTTP API: a document card titled
-    "Filing log" inside the oldest Logs board on Home, newest run first, the
-    last 30 runs kept. The ranker moves the original card with its history.
-    If the oldest board blocks agents and has never been used for the log,
-    the ranker creates a separate Logs board with access enabled. A later
-    owner block stays in effect while the ranker continues writing the log,
-    even if its board is renamed or moved off Home.
+    "Filing log" in Logs on Home, newest run first, the last 30 runs kept.
+    The ranker moves the original card and its history to the oldest Logs board
+    by default. If that board blocks agents, the ranker leaves it untouched and
+    uses a separate Logs board with agent access, creating one as needed and
+    reusing it while it stays a Logs board on Home. If the currently selected
+    board blocks agents, the ranker keeps writing there even after a rename or
+    a move off Home.
   - Undo is "Back to Inbox" in the focus page's row menu (F4.3); until that
     ships, the owner drags the task back.
   - Acceptance: a run that moves one task and leaves one writes both to the

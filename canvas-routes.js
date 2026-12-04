@@ -101,10 +101,10 @@ function mergeEntries(stored, mine) {
 // A board card shows its child canvas's title, colour, icon, card count and
 // whether agents may read it (`agentAccess`, off by default: docs/agent-addon.md A3).
 function childFields(it) {
-  const child = stmt.getCanvas.get(it.data.childCanvasId);
+  const child = stmt.getCanvas.get(canvasLinkId(it.data, 'childCanvasId'));
   return {
     _childTitle: child ? child.title : 'Board',
-    _childCount: stmt.childCount.get(it.data.childCanvasId).c,
+    _childCount: child ? stmt.childCount.get(child.id).c : 0,
     _childColor: child ? child.color : 'slate',
     _childIcon: child ? child.icon || 'layout-grid' : 'layout-grid',
     _childAgentAccess: !!(child && child.agentAccess),
