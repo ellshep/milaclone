@@ -120,8 +120,8 @@ def build_schema(lists: tuple[str, ...] = (), candidates: tuple[int, ...] = ()) 
 
 
 def fileable(task: dict) -> bool:
-    """An Inbox task nobody but the ranker has moved: any other move back to the
-    Inbox (the API, an agent, the owner) means it stays. The app checks the same."""
+    """An Inbox task with no mover or a ranker move. A non-null legacy mover
+    stays out of the candidate list even if the server treats it as falsey."""
     return bool(task.get("inbox")) and (task.get("moved") or {}).get("by") in (None, "ranker")
 
 

@@ -128,10 +128,13 @@ plus the whole Focus priorities note.
 
 Nightly filing: when there are lists labelled **Filing** (see Filing above), the
 same model call may file Inbox tasks into the one Filing list that clearly
-fits, with a reason, at most 10 a night. The ranker takes the first 40 eligible
-Inbox tasks among those sent for ranking. When saving, the app skips a move
-if the task is gone, is no longer in the Inbox, has a truthy `moved.by` other
-than `"ranker"`, or is already in the destination list. The app saves
+fits, with a reason, at most 10 a night. Among tasks sent for ranking, the
+ranker takes the first 40 Inbox tasks whose `moved.by` is absent, `null`, or
+`"ranker"`. When saving, the app skips a move if the task is gone, is no longer
+in the Inbox, has a truthy `moved.by` other than `"ranker"`, or is already in
+the destination list. A legacy value such as `false` prevents the ranker
+from proposing the task, but does not by itself stop the app from saving a
+proposed move. The app saves
 moves in the same transaction as the ranking. See
 [`PUT /api/tasks/rank`](../../../docs/task-api.md#put-apitasksrank--write-the-nightly-ranking).
 
