@@ -137,6 +137,11 @@ is the Inbox). A task whose last move was anyone else's (sent back to the Inbox 
 the task API, by an agent or by you) is never filed again; a task deleted and
 typed again is a new task and can be.
 
+When upgrading across the move-history format change with the `voice` profile
+active, use `docker compose up -d --build` to upgrade `app` and `ranker` together.
+The ranker reads move history when choosing its first 40 eligible Inbox tasks,
+before the app checks any proposed moves.
+
 Each run then writes the **Filing log**, a document card on Home: the run's time
 and, for every Inbox task it considered, where it moved or why it stayed. Newest
 run first, the last 30 kept. The dry run prints the planned moves as
