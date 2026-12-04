@@ -84,7 +84,8 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
   insert.run('i_errands', JSON.stringify({ title: 'Errands', tasks: [old, untouched, legacyNulls] }), at, null);
   insert.run('i_garden', JSON.stringify({ title: 'Garden', tasks: [trashed] }), at, 'i_garden');
   insert.run('i_library', JSON.stringify({ title: 'Library', tasks: [] }, null, 2), at, null);
-  insert.run('i_inbox', JSON.stringify({ title: 'Inbox', tasks: [oldImport, ...legacyMovers] }), at, null);
+  insert.run('i_inbox', JSON.stringify({ title: 'Inbox', tasks: [oldImport] }), at, null);
+  insert.run('i_movers', JSON.stringify({ title: 'Previous errands', tasks: legacyMovers }), at, null);
   insert.run('i_returns', JSON.stringify({ title: 'Returns', tasks: returns }), at, null);
   const library = read(seed, 'i_library');
   seed.close();
@@ -97,7 +98,8 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
   try {
     assert.deepEqual(JSON.parse(read(backup, 'i_errands').data).tasks, [old, untouched, legacyNulls]);
     assert.deepEqual(JSON.parse(read(backup, 'i_garden').data).tasks, [trashed]);
-    assert.deepEqual(JSON.parse(read(backup, 'i_inbox').data).tasks, [oldImport, ...legacyMovers]);
+    assert.deepEqual(JSON.parse(read(backup, 'i_inbox').data).tasks, [oldImport]);
+    assert.deepEqual(JSON.parse(read(backup, 'i_movers').data).tasks, legacyMovers);
     assert.deepEqual(JSON.parse(read(backup, 'i_returns').data).tasks, returns);
   } finally {
     backup.close();
@@ -130,9 +132,12 @@ test('#124 first upgrade preserves recorded moves and backs up imported move fie
       },
     ]);
     assert.deepEqual(read(db, 'i_library'), library, 'a list without move fields is not rewritten');
-    const inbox = JSON.parse(read(db, 'i_inbox').data).tasks;
-    assert.deepEqual(inbox[0], imported, 'the grouped import did not record a move');
-    assert.deepEqual(inbox.slice(1), [
+    assert.deepEqual(
+      JSON.parse(read(db, 'i_inbox').data).tasks,
+      [imported],
+      'the grouped import did not record a move'
+    );
+    assert.deepEqual(JSON.parse(read(db, 'i_movers').data).tasks, [
       { id: 't_invoice', text: 'Pay the electrician', moved: { from: 'i_house', at, by: 42, reason: null } },
       { id: 't_detergent', text: 'Buy detergent', moved: { from: 'i_errands', at, by: false, reason: null } },
     ]);
