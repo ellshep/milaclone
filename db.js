@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
-const { STATUSES, upgradeTaskMove, withIds } = require('./tasklist');
+const { STATUSES, normMove, upgradeTaskMove, withIds } = require('./tasklist');
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'board.db');
@@ -142,6 +142,15 @@ function rowToItem(row) {
     }
   }
   return { ...row, data };
+}
+
+// Board replies default to null without adding move history to storage.
+function boardItemOut(item) {
+  if (item.type !== 'todo' || !Array.isArray(item.data?.tasks)) return item;
+  const tasks = item.data.tasks.map(t =>
+    t && typeof t === 'object' && !Array.isArray(t) ? { ...t, moved: normMove(t.moved) } : t
+  );
+  return { ...item, data: { ...item.data, tasks } };
 }
 
 // The write half of `rowToItem`: stores an item whose `data` is an object.
@@ -328,7 +337,7 @@ function migrateRows(name, rows, fix) {
   db.prepare('VACUUM INTO ?').run(backup); // consistent snapshot, synchronous (unlike db.backup())
   const update = db.prepare('UPDATE items SET data = ? WHERE id = ?');
   db.transaction(() => {
-    for (const r of rows) update.run(JSON.stringify(fix(JSON.parse(r.data || '{}'))), r.id);
+    for (const r of rows) update.run(JSON.stringify(fix(JSON.parse(r.data || '{}'), r.id)), r.id);
   })();
   return backup;
 }
@@ -381,7 +390,10 @@ function migrateTaskMoves() {
             OR json_type(t.value, '$.movedBy') IS NOT NULL OR json_type(t.value, '$.moveReason') IS NOT NULL))`
     )
     .all();
-  return migrateRows('moves', rows, data => ({ ...data, tasks: data.tasks.map(upgradeTaskMove) }));
+  return migrateRows('moves', rows, (data, listId) => ({
+    ...data,
+    tasks: data.tasks.map(t => upgradeTaskMove(t, listId)),
+  }));
 }
 migrateTaskMoves();
 
@@ -449,6 +461,7 @@ module.exports = {
   id,
   rootCanvasId,
   rowToItem,
+  boardItemOut,
   saveItem,
   canvasLinkId,
   breadcrumb,

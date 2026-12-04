@@ -7,7 +7,7 @@ const express = require('express');
 const fs = require('fs');
 const path = require('path');
 
-const { db, stmt, rowToItem, trashItemDeep, restoreItem, emptyTrash } = require('./db');
+const { db, stmt, rowToItem, boardItemOut, trashItemDeep, restoreItem, emptyTrash } = require('./db');
 const { UPLOAD_DIR } = require('./file-routes');
 
 const router = express.Router();
@@ -25,7 +25,7 @@ router.post('/api/item/:id/restore', (req, res) => {
   }
   const restored = db.transaction(() => restoreItem(req.params.id))();
   if (!restored) return res.status(404).json({ error: 'not in trash' });
-  res.json(rowToItem(stmt.getItem.get(req.params.id)));
+  res.json(boardItemOut(rowToItem(stmt.getItem.get(req.params.id))));
 });
 
 // ---- Trash -----------------------------------------------------------------

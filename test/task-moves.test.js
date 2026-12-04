@@ -53,12 +53,44 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
     movedBy: 'api',
     moveReason: null,
   };
-  const rankerMove = { from: 'i_inbox', at, by: 'ranker', reason: 'Post office' };
+  const groupedMove = { from: 'i_library', at, by: 'api', reason: 'Pick up with the other parcels' };
   const mixed = [
-    { id: 't_newer', moved: rankerMove, movedFrom: 'i_errands', movedAt: at + 1, movedBy: 'api' },
-    { id: 't_older', moved: rankerMove, movedFrom: 'i_errands', movedAt: at - 1, movedBy: 'api' },
-    { id: 't_tied', moved: rankerMove, movedFrom: 'i_errands', movedAt: at, movedBy: 'api' },
-    { id: 't_partial', moved: null, movedFrom: 'i_errands', movedBy: 'api' },
+    {
+      id: 't_newer',
+      text: 'Return library books',
+      moved: groupedMove,
+      movedFrom: 'i_errands',
+      movedAt: at + 1,
+      movedBy: 'api',
+    },
+    {
+      id: 't_older',
+      text: 'Mail signed forms',
+      moved: groupedMove,
+      movedFrom: 'i_errands',
+      movedAt: at - 1,
+      movedBy: 'api',
+    },
+    {
+      id: 't_tied',
+      text: 'Collect passport photos',
+      moved: groupedMove,
+      movedFrom: 'i_errands',
+      movedAt: at,
+      movedBy: 'api',
+    },
+    { id: 't_partial', text: 'Buy stamps', moved: null, movedFrom: 'i_errands', movedBy: 'api' },
+    // A rollback to the old writer and a clock correction can both happen
+    // before the owner sends a filed task back to Inbox.
+    {
+      id: 't_returned',
+      text: 'Post the signed contract',
+      moved: { from: 'i_inbox', at, by: 'ranker', reason: 'Post office' },
+      movedFrom: 'i_errands',
+      movedAt: at - 1000,
+      movedBy: 'api',
+      moveReason: 'Wait for signature',
+    },
   ];
 
   boot();
@@ -114,10 +146,19 @@ test('#124 boot keeps the latest move in live and trashed lists, with a pre-move
     ]);
     assert.deepEqual(read(db, 'i_library'), library, 'a list without old keys is not rewritten');
     assert.deepEqual(JSON.parse(read(db, 'i_inbox').data).tasks, [
-      { id: 't_newer', moved: { from: 'i_errands', at: at + 1, by: 'api', reason: null } },
-      { id: 't_older', moved: rankerMove },
-      { id: 't_tied', moved: rankerMove },
-      { id: 't_partial', moved: { from: 'i_errands', at: null, by: 'api', reason: null } },
+      {
+        id: 't_newer',
+        text: 'Return library books',
+        moved: { from: 'i_errands', at: at + 1, by: 'api', reason: null },
+      },
+      { id: 't_older', text: 'Mail signed forms', moved: groupedMove },
+      { id: 't_tied', text: 'Collect passport photos', moved: groupedMove },
+      { id: 't_partial', text: 'Buy stamps', moved: { from: 'i_errands', at: null, by: 'api', reason: null } },
+      {
+        id: 't_returned',
+        text: 'Post the signed contract',
+        moved: { from: 'i_errands', at: at - 1000, by: 'api', reason: 'Wait for signature' },
+      },
     ]);
   } finally {
     db.close();
