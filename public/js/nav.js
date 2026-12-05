@@ -10,7 +10,7 @@ import { closeCtx } from './menus.js';
 import { updateMobileChrome } from './mobile.js';
 import { updateSelectionChrome } from './boardchrome.js';
 import { resetFilter } from './labels.js';
-import { acceptCachedRead } from './connection.js';
+import { acceptCachedRead, isCachedRead } from './connection.js';
 
 // Board navigation: openCanvas is the single primitive for showing a board,
 // reloadView re-fetches the one on screen. Kept out of main.js so the modules
@@ -28,9 +28,11 @@ let navTarget = null;
 const pendingOpens = new Map();
 let missingOpen = null;
 
+const isLiveMissing = view => view?.errorStatus === 404 && !isCachedRead(view);
+
 async function readSnapshot(id, seq) {
   const view = await api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
-  if (view?.errorStatus === 404 && id === state.view.canvas?.id && !isStaleSnapshot(id, seq))
+  if (isLiveMissing(view) && id === state.view.canvas?.id && !isStaleSnapshot(id, seq))
     displayedMissingSeq = Math.max(displayedMissingSeq, seq);
   return view;
 }
@@ -42,7 +44,8 @@ function isStaleSnapshot(id, seq) {
 function isUsableSnapshot(id, seq, view) {
   const missing = eligibleMissingOpen(id);
   const displayCutoff = id === state.view.canvas?.id ? displayedMissingSeq : 0;
-  return view?.canvas && !view.error && !view.errorStatus && seq > Math.max(missing?.seq ?? 0, displayCutoff);
+  const cutoff = Math.max(missing?.seq ?? 0, displayCutoff);
+  return view?.canvas && !view.error && !view.errorStatus && seq > cutoff && (!cutoff || !isCachedRead(view));
 }
 
 function applySnapshot(id, seq, view) {
@@ -87,7 +90,7 @@ export async function openCanvas(id, { replace = false } = {}) {
   // queued): that navigation wins, so don't overwrite its hash with ours.
   const matchesHash = matchesOpenHash(id, hashAtStart);
   const usable = matchesHash && isUsableSnapshot(id, seq, view);
-  if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq))
+  if (matchesHash && isLiveMissing(view) && (!missingOpen || seq > missingOpen.seq))
     missingOpen = { seq, hash: hashAtStart, view };
   if (
     missingOpen &&

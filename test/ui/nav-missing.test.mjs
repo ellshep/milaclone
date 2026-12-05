@@ -65,6 +65,54 @@ it.each(['failed Home fallback', 'superseded Home fallback', 'background 404'])(
   }
 );
 
+it('falls back to Home when the later overlapping open only has a cached reply', async () => {
+  const { id } = RECIPES.canvas;
+  await openCanvas(HOME.canvas.id, { replace: true });
+  history.replaceState({ i: 1 }, '', '#' + id);
+  const missing = Promise.withResolvers();
+  const cached = Promise.withResolvers();
+  fetch.mockReturnValueOnce(missing.promise).mockReturnValueOnce(cached.promise);
+  const opened = openCanvas(id);
+  const retried = openCanvas(id);
+  missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+  await opened;
+  expect(location.hash).toBe('#' + id);
+
+  cached.resolve(Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } }));
+  await retried;
+  expect(crumbs()).toEqual(['Home']);
+  expect(location.hash).toBe('#' + HOME.canvas.id);
+  expect(isOffline()).toBe(false);
+
+  fetch.mockResolvedValueOnce(Response.json(recipesNamed('Restored recipes')));
+  await openCanvas(id);
+  expect(crumbs()).toEqual(['Home', 'Restored recipes']);
+  expect(location.hash).toBe('#' + id);
+});
+
+it.each(['reload', 'open'])('a later cached %s cannot replace a board confirmed missing by a reload', async method => {
+  const { id } = RECIPES.canvas;
+  await openCanvas(id, { replace: true });
+  const current = state.view;
+  const missing = Promise.withResolvers();
+  const cached = Promise.withResolvers();
+  fetch.mockReturnValueOnce(missing.promise).mockReturnValueOnce(cached.promise);
+  const reloaded = reloadView();
+  const retried = method === 'reload' ? reloadView() : openCanvas(id);
+  missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+  await reloaded;
+  cached.resolve(Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } }));
+  await retried;
+  expect(state.view).toBe(current);
+  expect(location.hash).toBe('#' + id);
+  expect(isOffline()).toBe(false);
+
+  fetch.mockResolvedValueOnce(Response.json(recipesNamed('Restored recipes')));
+  await reloadView();
+  expect(state.view.canvas.title).toBe('Restored recipes');
+  expect(isOffline()).toBe(false);
+});
+
 describe('board history during a pending navigation', () => {
   beforeAll(initNav);
 

@@ -1,10 +1,58 @@
 // Shared server connection indicator for the board, Quick notes and Focus.
-if (!document.head.querySelector('link[rel="stylesheet"][href="/connection.css"]')) {
-  const stylesheet = document.createElement('link');
-  stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/connection.css';
-  document.head.append(stylesheet);
+const styles = document.createElement('style');
+styles.textContent = `
+/* Keep the empty live region available to screen readers before its first update. */
+#offline-banner {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 140; /* above Quick notes; modal dialogs are in the top layer */
+  pointer-events: none;
 }
+
+#offline-banner:not(:empty) {
+  padding: calc(6px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px
+    max(8px, env(safe-area-inset-left));
+  background: var(--offline-bg, var(--fx-bg, var(--rail-bg)));
+  color: var(--offline-ink, var(--fx-ink, var(--ink)));
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+}
+
+.offline-dialog-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.focus-header,
+body[data-mode] > nav.controls {
+  position: fixed;
+  top: calc(34px + env(safe-area-inset-top));
+  right: calc(22px + env(safe-area-inset-right));
+  z-index: 3;
+}
+
+@media (max-width: 480px) {
+  .focus-header,
+  body[data-mode] > nav.controls {
+    top: calc(50px + env(safe-area-inset-top));
+  }
+}
+
+#offline-banner:not(:empty) ~ .focus-header #refresh,
+body[data-mode] > #offline-banner:not(:empty) ~ nav.controls,
+body[data-mode][data-focus-load-failed] > nav.controls,
+body[data-mode] > nav.controls:focus-within,
+body[data-mode] > nav.controls #refresh {
+  opacity: 1;
+}
+`;
+document.head.append(styles);
 
 const banner = document.createElement('div');
 banner.setAttribute('role', 'status');
@@ -61,6 +109,10 @@ export function acceptCachedRead(data) {
   if (cachedReads.delete(data)) setOffline(connectionEpoch());
 }
 
+export function isCachedRead(data) {
+  return cachedReads.has(data);
+}
+
 function confirmRead(epoch, cutoff, startedOnline) {
   if (startedOnline && navigator.onLine !== false) setOnline(epoch, cutoff);
 }
@@ -89,12 +141,13 @@ export async function readJSON(url, { requireOk = false, deferCache = false, inc
         );
       return null;
     }
-    const data = await response.json();
+    const json = await response.json();
+    const data = includeErrorStatus && !response.ok ? { ...json, errorStatus: response.status } : json;
     if (cached) {
       if (!deferCache) setOffline(connectionEpoch());
       else if (data && typeof data === 'object') cachedReads.add(data);
     } else if (!unavailable) confirmRead(epoch, cutoff, startedOnline);
-    return includeErrorStatus && !response.ok ? { ...data, errorStatus: response.status } : data;
+    return data;
   } catch (error) {
     setOffline(epoch);
     throw error;
