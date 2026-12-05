@@ -276,6 +276,54 @@ describe('board history during a pending navigation', () => {
   beforeAll(initNav);
   const nextHashChange = () => new Promise(resolve => window.addEventListener('hashchange', resolve, { once: true }));
 
+  it.each([
+    ['reload', true],
+    ['reload', false],
+    ['reopen', true],
+    ['reopen', false],
+  ])('uses a live %s across history navigation (404 first: %s)', async (source, missingFirst) => {
+    const { id } = RECIPES.canvas;
+    const homeId = HOME.canvas.id;
+    await openCanvas(homeId, { replace: true });
+    await openCanvas(id);
+    const missing = Promise.withResolvers();
+    const live = Promise.withResolvers();
+    const home = Promise.withResolvers();
+    fetch.mockReturnValueOnce(missing.promise).mockReturnValueOnce(live.promise).mockReturnValueOnce(home.promise);
+    const older = reloadView();
+    const newer = source === 'reload' ? reloadView() : openCanvas(id);
+
+    const back = nextHashChange();
+    history.back();
+    await back;
+    expect(fetch).toHaveBeenNthCalledWith(5, '/api/canvas/' + homeId);
+    const finishMissing = async () => {
+      missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+      await older;
+    };
+    if (missingFirst) await finishMissing();
+    live.resolve(Response.json(recipesNamed('Live recipes while Home loads')));
+    await newer;
+    if (!missingFirst) await finishMissing();
+    expect(state.view.canvas.title).toBe('Recipes');
+    expect(location.hash).toBe('#' + homeId);
+    expect(history.state).toEqual({ i: 0 });
+    expect(isOffline()).toBe(false);
+
+    const cached = Promise.withResolvers();
+    fetch.mockReturnValueOnce(cached.promise);
+    const forward = nextHashChange();
+    history.forward();
+    await forward;
+    expect(fetch).toHaveBeenNthCalledWith(6, '/api/canvas/' + id);
+    home.resolve(Response.json(HOME));
+    cached.resolve(Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } }));
+    await vi.waitFor(() => expect(crumbs()).toEqual(['Home', 'Cached recipes']));
+    expect(location.hash).toBe('#' + id);
+    expect(history.state).toEqual({ i: 1 });
+    expect(isOffline()).toBe(true);
+  });
+
   it.each(['Recipes', 'Home'])('keeps %s selected when Recipes is restored during Home fallback', async selection => {
     const { id } = RECIPES.canvas;
     const homeId = HOME.canvas.id;

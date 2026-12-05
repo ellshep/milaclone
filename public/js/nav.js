@@ -29,10 +29,23 @@ let navTarget = null;
 const pendingOpens = new Map();
 let missingOpen = null;
 
+function isBoardSnapshot(id, view) {
+  return (
+    view?.canvas &&
+    view.canvas.id === id &&
+    Array.isArray(view.items) &&
+    Array.isArray(view.breadcrumb) &&
+    !view.error &&
+    !view.errorStatus
+  );
+}
+
 async function readSnapshot(id, seq) {
   const view = await api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
-  if (view?.errorStatus === 404 && id === state.view.canvas?.id && !isStaleMissing(id, seq))
-    displayedMissingSeq = Math.max(displayedMissingSeq, seq);
+  if (id === state.view.canvas?.id) {
+    if (view?.errorStatus === 404 && !isStaleMissing(id, seq)) displayedMissingSeq = Math.max(displayedMissingSeq, seq);
+    else if (isBoardSnapshot(id, view) && !isCachedRead(view)) liveSeq = Math.max(liveSeq, seq);
+  }
   return view;
 }
 
@@ -41,20 +54,20 @@ function isStaleMissing(id, seq) {
 }
 
 function considerSnapshot(id, seq, view) {
-  const missing = eligibleMissingOpen(id);
-  const sameBoard = id === state.view.canvas?.id;
-  const displayCutoff = sameBoard ? displayedMissingSeq : 0;
-  const cutoff = Math.max(missing?.seq ?? 0, displayCutoff);
-  const cached = isCachedRead(view);
-  if (!view?.canvas || view.error || view.errorStatus || seq <= cutoff || (cutoff && cached)) return false;
-  if (sameBoard && !cached) liveSeq = Math.max(liveSeq, seq);
-  return true;
+  const missing = eligibleMissingOpen(id)?.seq ?? 0;
+  const displayCutoff = id === state.view.canvas?.id ? displayedMissingSeq : 0;
+  return (
+    isBoardSnapshot(id, view) &&
+    seq > Math.max(missing, displayCutoff) &&
+    (!isCachedRead(view) || (!missing && displayCutoff <= liveSeq))
+  );
 }
 
 function applySnapshot(id, seq, view) {
   const sameBoard = id === state.view.canvas?.id;
-  if (sameBoard && !displayedMissingSeq && seq < appliedSeq) return false;
-  if (!sameBoard) liveSeq = isCachedRead(view) ? 0 : seq;
+  const cached = isCachedRead(view);
+  if (sameBoard && seq < appliedSeq && (!displayedMissingSeq || cached)) return false;
+  if (!sameBoard) liveSeq = cached ? 0 : seq;
   appliedSeq = seq;
   displayedMissingSeq = 0;
   state.view = view;

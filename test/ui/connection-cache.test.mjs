@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { acceptCachedRead, isOffline, readJSON, setOnline } from '../../public/js/connection.js';
+import { acceptCachedRead, isCachedRead, isOffline, readJSON, setOnline } from '../../public/js/connection.js';
 
 afterEach(() => {
   setOnline();
@@ -19,6 +19,53 @@ function streamedResponse(data, headers) {
 }
 
 for (const deferCache of [false, true]) {
+  it('keeps an earlier cache hit usable after reconnecting (deferred: ' + deferCache + ')', async () => {
+    const pending = Promise.withResolvers();
+    const path = '/api/todos';
+    const data = { lists: [{ title: 'Cached notes' }] };
+    const cached = () => Response.json(data, { headers: { 'X-Mila-Cache': 'hit' } });
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockReturnValueOnce(pending.promise)
+      .mockResolvedValueOnce(Response.json({ ok: true }))
+      .mockResolvedValueOnce(cached());
+    const read = readJSON(path, { deferCache });
+    online.mockReturnValue(false);
+    window.dispatchEvent(new Event('offline'));
+    expect(isOffline()).toBe(true);
+
+    const recovered = Promise.withResolvers();
+    const observer = new MutationObserver(() => {
+      if (!isOffline()) recovered.resolve();
+    });
+    observer.observe(document.querySelector('#offline-banner'), { childList: true });
+    try {
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+      expect(fetch).toHaveBeenNthCalledWith(2, '/api/health?check', { cache: 'no-store' });
+      await recovered.promise;
+    } finally {
+      observer.disconnect();
+    }
+
+    pending.resolve(cached());
+    const accept = result => {
+      expect(result).toEqual(data);
+      if (deferCache) {
+        expect(isCachedRead(result)).toBe(true);
+        expect(isOffline()).toBe(false);
+        acceptCachedRead(result);
+      }
+    };
+    accept(await read);
+    expect(isOffline()).toBe(false);
+
+    accept(await readJSON(path, { deferCache }));
+    expect(isOffline()).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
   it.each([
     ['cache', 'cache'],
     ['cache', 'live'],

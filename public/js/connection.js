@@ -105,9 +105,13 @@ export function setOnline(epoch = connectionEpoch(), cutoff = epoch) {
   showStatus('');
 }
 
+function announceCachedRead(epoch, cutoff) {
+  if (epoch >= disconnectedEpoch) setOffline(cutoff);
+}
+
 export function acceptCachedRead(data) {
-  const cutoff = cachedReads.get(data);
-  if (cachedReads.delete(data)) setOffline(cutoff);
+  const epochs = cachedReads.get(data);
+  if (cachedReads.delete(data)) announceCachedRead(epochs.epoch, epochs.cutoff);
 }
 
 export function isCachedRead(data) {
@@ -144,8 +148,8 @@ export async function readJSON(url, { requireOk = false, deferCache = false, inc
     }
     const data = await response.json();
     if (cached && response.ok) {
-      if (!deferCache) setOffline(cutoff);
-      else if (data && typeof data === 'object') cachedReads.set(data, cutoff);
+      if (!deferCache) announceCachedRead(epoch, cutoff);
+      else if (data && typeof data === 'object') cachedReads.set(data, { epoch, cutoff });
     } else if (!cached && !unavailable) confirmRead(epoch, cutoff, startedOnline);
     return includeErrorStatus && !response.ok ? { ...data, errorStatus: response.status } : data;
   } catch (error) {
