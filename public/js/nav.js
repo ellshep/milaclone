@@ -26,6 +26,7 @@ let appliedSeq = 0;
 let navTarget = null;
 const pendingOpens = new Map();
 let missingOpen = null;
+let fallbackSource = null;
 
 function readSnapshot(id) {
   return api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
@@ -37,7 +38,8 @@ function isStaleSnapshot(id, seq) {
 
 function isUsableSnapshot(id, seq, view) {
   const missing = eligibleMissingOpen(id);
-  return view?.canvas && !view.error && !view.errorStatus && (!missing || seq > missing.seq);
+  const fallbackSeq = fallbackSource?.id === id && !isStaleSnapshot(id, fallbackSource.seq) ? fallbackSource.seq : 0;
+  return view?.canvas && !view.error && !view.errorStatus && seq > Math.max(missing?.seq ?? 0, fallbackSeq);
 }
 
 function applySnapshot(id, seq, view) {
@@ -91,7 +93,15 @@ export async function openCanvas(id, { replace = false } = {}) {
     const missing = eligibleMissingOpen(id);
     missingOpen = null;
     if (!usable && missing) {
-      if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
+      if (id !== state.rootCanvasId) {
+        const source = { id, seq: missing.seq };
+        if (state.view.canvas?.id === id) fallbackSource = source;
+        try {
+          return await openCanvas(state.rootCanvasId, { replace: true });
+        } finally {
+          if (fallbackSource === source) fallbackSource = null;
+        }
+      }
       navSeq = requestSeq;
       pendingOpens.clear();
       if (!state.view.canvas) state.view = missing.view;

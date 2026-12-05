@@ -1,38 +1,16 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { state } from '../../public/js/state.js';
-import { HOME, RECIPES } from './nav-fixtures.mjs';
+import { HOME, RECIPES, VIEWS, canvasResponse, crumbs, navigating } from './nav-fixtures.mjs';
 
-const VIEWS = { [HOME.canvas.id]: HOME, [RECIPES.canvas.id]: RECIPES };
-
-// Answers /api/canvas/<id> like the server. A board in `held` keeps its answer
-// back until released, to order overlapping navigations.
 let held = {};
-const fetch = vi.fn(async url => {
-  const id = url.split('/').pop();
-  if (held[id]) await held[id].promise;
-  // Use the actual Response interface so header-aware readers see real headers.
-  return VIEWS[id] ? Response.json(VIEWS[id]) : Response.json({ error: 'not found' }, { status: 404 });
-});
+const fetch = vi.fn(url => canvasResponse(url, held));
 // Stubbed before the app's modules load, so a boot on import would show up here.
 vi.stubGlobal('fetch', fetch);
-const navigating = [
-  'boardcard',
-  'cards',
-  'clipboard',
-  'editing',
-  'mobile',
-  'quicknotes',
-  'search',
-  'templates',
-  'trash',
-];
 await Promise.all(navigating.map(m => import(`../../public/js/${m}.js`)));
 const bootFetches = fetch.mock.calls.length;
 const { openCanvas, reloadView, initNav } = await import('../../public/js/nav.js');
 const { api } = await import('../../public/js/api.js');
 const { isOffline, setOnline } = await import('../../public/js/connection.js');
-
-const crumbs = () => [...document.querySelectorAll('#crumbs .crumb')].map(c => c.textContent.trim());
 
 beforeEach(() => {
   held = {};
@@ -182,6 +160,27 @@ describe('openCanvas', () => {
     stream.close();
     await older;
     expect({ view: state.view, offline: isOffline() }).toEqual({ view: fallback, offline: false });
+  });
+
+  it('blocks a pre-404 cached reload while Home fallback is pending', async () => {
+    await openCanvas(RECIPES.canvas.id, { replace: true });
+    const current = state.view;
+    const cached = Promise.withResolvers();
+    fetch.mockReturnValueOnce(cached.promise);
+    const older = reloadView();
+    const home = (held[HOME.canvas.id] = Promise.withResolvers());
+    fetch.mockResolvedValueOnce(Response.json({ error: 'not found' }, { status: 404 }));
+    const fallback = openCanvas(RECIPES.canvas.id);
+    await vi.waitFor(() => expect(fetch).toHaveBeenLastCalledWith('/api/canvas/' + HOME.canvas.id));
+    cached.resolve(Response.json(RECIPES, { headers: { 'X-Mila-Cache': 'hit' } }));
+    await older;
+    expect(state.view).toBe(current);
+    expect(location.hash).toBe('#' + RECIPES.canvas.id);
+    expect(isOffline()).toBe(false);
+    home.resolve();
+    await fallback;
+    expect(crumbs()).toEqual(['Home']);
+    expect(location.hash).toBe('#' + HOME.canvas.id);
   });
 
   it.each([

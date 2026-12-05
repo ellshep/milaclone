@@ -83,7 +83,7 @@ function renderMessage() {
   let text = tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.';
   if (loadFailed) text = "Can't reach the board. Use refresh to try again.";
   if (orderRefreshFailed) text = "Couldn't refresh the saved order. Use Refresh to try again.";
-  if (rejectedOrder.batch >= 0) text = orderRefreshFailed ? `${ORDER_REJECTED} ${text}` : ORDER_REJECTED;
+  if (rejectedOrder.batch >= 0) text = loadFailed || orderRefreshFailed ? `${ORDER_REJECTED} ${text}` : ORDER_REJECTED;
   emptyEl.textContent = text;
   emptyEl.hidden = !text;
   document.body.toggleAttribute('data-focus-load-failed', loadFailed || orderRefreshFailed);

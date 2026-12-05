@@ -16,6 +16,34 @@ const {
 
 const laundry = { id: 'wash-laundry', text: 'Wash laundry', listId: milk.listId, listTitle: 'Home', tier: 'queue' };
 
+test('Focus keeps a failed Refresh visible below the order rejection after recovery', async ({ page }) => {
+  const tasks = [{ ...books, tier: 'placed' }, rent];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.route('**' + orderWrite, route => route.fulfill({ status: 400, json: { error: 'Invalid order' } }));
+  await page.goto('/focus#list');
+  await page.getByRole('button', { name: 'Reset order' }).click();
+  const message = page.locator('#empty');
+  const rejected = "Couldn't save the new order. Try again.";
+  await expect(message).toHaveText(rejected);
+
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await page.route(focusRead, route => route.fulfill(unavailable), { times: 1 });
+  await refresh.click();
+  const banner = page.locator('#offline-banner');
+  await expect(banner).toBeVisible();
+  const probe = page.waitForResponse('**/api/health?check');
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  expect((await probe).ok()).toBe(true);
+  await expect(banner).toBeHidden();
+  const titles = page.locator('#list .row-title');
+  await expect(titles).toHaveText([books.text, rent.text]);
+  await expect(message).toHaveText(`${rejected} Can't reach the board. Use refresh to try again.`);
+
+  await refresh.click();
+  await expect(message).toBeHidden();
+  await expect(titles).toHaveText([books.text, rent.text]);
+});
+
 // Issue #243: keep genuine Done feedback without guessing which row it belongs to.
 for (const move of ['a direct move in a capped snapshot', 'two moves between snapshots']) {
   test(`Focus preserves Done feedback after ${move}`, async ({ page }) => {

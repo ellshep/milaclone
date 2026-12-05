@@ -33,3 +33,28 @@ export const RECIPES = {
     { id: 'c_RSUfsf8PUv-N', title: 'Recipes' },
   ],
 };
+
+export const VIEWS = { [HOME.canvas.id]: HOME, [RECIPES.canvas.id]: RECIPES };
+
+// Answers /api/canvas/<id> like the server. A board in `held` keeps its answer
+// back until released, to order overlapping navigations.
+export async function canvasResponse(url, held) {
+  const id = url.split('/').pop();
+  if (held[id]) await held[id].promise;
+  // Use the actual Response interface so header-aware readers see real headers.
+  return VIEWS[id] ? Response.json(VIEWS[id]) : Response.json({ error: 'not found' }, { status: 404 });
+}
+
+export const navigating = [
+  'boardcard',
+  'cards',
+  'clipboard',
+  'editing',
+  'mobile',
+  'quicknotes',
+  'search',
+  'templates',
+  'trash',
+];
+
+export const crumbs = () => [...document.querySelectorAll('#crumbs .crumb')].map(c => c.textContent.trim());
