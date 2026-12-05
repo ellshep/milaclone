@@ -77,7 +77,7 @@ function eligibleMissingOpen(id) {
   }
 }
 
-export async function openCanvas(id, { replace = false } = {}) {
+export async function openCanvas(id, { replace = false, fallback } = {}) {
   const seq = ++requestSeq;
   if (id !== navTarget) {
     navTarget = id;
@@ -91,6 +91,7 @@ export async function openCanvas(id, { replace = false } = {}) {
   const view = await readSnapshot(id, seq);
   if (nav !== navSeq) return;
   pendingOpens.delete(seq);
+  if (fallback && location.hash.slice(1) !== id && isStaleMissing(fallback.id, fallback.seq)) return;
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
   const matchesHash = matchesOpenHash(id, hashAtStart);
@@ -104,7 +105,8 @@ export async function openCanvas(id, { replace = false } = {}) {
     const missing = eligibleMissingOpen(id);
     missingOpen = null;
     if (!usable && missing) {
-      if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
+      if (id !== state.rootCanvasId)
+        return openCanvas(state.rootCanvasId, { replace: true, fallback: { id, seq: missing.seq } });
       navSeq = requestSeq;
       pendingOpens.clear();
       if (!state.view.canvas) state.view = missing.view;

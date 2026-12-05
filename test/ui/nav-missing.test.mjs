@@ -226,13 +226,52 @@ it.each([
 
 describe('board history during a pending navigation', () => {
   beforeAll(initNav);
+  const nextHashChange = () => new Promise(resolve => window.addEventListener('hashchange', resolve, { once: true }));
+
+  it.each(['Recipes', 'Home'])('keeps %s selected when Recipes is restored during Home fallback', async selection => {
+    const { id } = RECIPES.canvas;
+    const homeId = HOME.canvas.id;
+    await openCanvas(id, { replace: true });
+    fetch.mockResolvedValueOnce(Response.json({ error: 'not found' }, { status: 404 }));
+    const homeStarted = Promise.withResolvers();
+    const home = Promise.withResolvers();
+    fetch.mockImplementationOnce(url => {
+      homeStarted.resolve(url);
+      return home.promise;
+    });
+    const fallback = openCanvas(id);
+    expect(await homeStarted.promise).toBe('/api/canvas/' + homeId);
+
+    fetch.mockResolvedValueOnce(Response.json(recipesNamed('Restored recipes')));
+    await reloadView();
+    expect(state.view.canvas.title).toBe('Restored recipes');
+    if (selection === 'Home') {
+      const changed = nextHashChange();
+      location.hash = homeId;
+      await changed;
+      expect(fetch).toHaveBeenCalledTimes(4);
+    }
+    const expectedHash = '#' + (selection === 'Home' ? homeId : id);
+    const entry = history.state;
+    const length = history.length;
+    home.resolve(Response.json(HOME, { headers: { 'X-Mila-Cache': 'hit' } }));
+    await fallback;
+
+    expect(state.view.canvas.title).toBe(selection === 'Home' ? 'Home' : 'Restored recipes');
+    expect(location.hash).toBe(expectedHash);
+    expect(history.state).toEqual(entry);
+    expect(history.length).toBe(length);
+    expect(isOffline()).toBe(selection === 'Home');
+  });
 
   it.each(['reload', 'reopen'])('keeps a %s 404 for the board that remains on screen', async source => {
     const { id } = RECIPES.canvas;
     await openCanvas(id, { replace: true });
     history.pushState({ i: 1 }, '', '#' + HOME.canvas.id);
+    const childSelected = nextHashChange();
     history.back();
-    await vi.waitFor(() => expect(location.hash).toBe('#' + id));
+    await childSelected;
+    expect(location.hash).toBe('#' + id);
 
     const cached = Promise.withResolvers();
     fetch.mockReturnValueOnce(cached.promise);
@@ -243,8 +282,10 @@ describe('board history during a pending navigation', () => {
 
     const home = Promise.withResolvers();
     fetch.mockReturnValueOnce(home.promise);
+    const homeSelected = nextHashChange();
     history.forward();
-    await vi.waitFor(() => expect(fetch).toHaveBeenLastCalledWith('/api/canvas/' + HOME.canvas.id));
+    await homeSelected;
+    expect(fetch).toHaveBeenLastCalledWith('/api/canvas/' + HOME.canvas.id);
     missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
     await newer;
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -253,8 +294,10 @@ describe('board history during a pending navigation', () => {
 
     const returned = Promise.withResolvers();
     fetch.mockReturnValueOnce(returned.promise);
+    const childReselected = nextHashChange();
     history.back();
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
+    await childReselected;
+    expect(fetch).toHaveBeenCalledTimes(5);
     expect(fetch).toHaveBeenLastCalledWith('/api/canvas/' + id);
     cached.resolve(Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } }));
     await older;
