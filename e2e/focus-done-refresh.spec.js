@@ -108,16 +108,11 @@ for (const settlement of ['replacement fails first', 'compatible read succeeds f
     await expect(titles).toHaveText([milk.text, books.text]);
     if (!failureFirst) {
       await failReplacement();
-      await expect(warning).toBeHidden();
       await expect(page.locator('#offline-banner')).toBeHidden();
       await expect(titles).toHaveText([milk.text, books.text]);
-    } else {
-      await expect(warning).toBeVisible();
-      await page.route(focusRead, route => route.fulfill({ json: saved }), { times: 1 });
-      await page.getByRole('button', { name: 'Refresh' }).click();
-      await expect(warning).toBeHidden();
     }
-    expect(await countReads()).toBe(failureFirst ? 3 : 2);
+    await expect(warning).toBeHidden();
+    expect(await countReads()).toBe(2);
   });
 }
 

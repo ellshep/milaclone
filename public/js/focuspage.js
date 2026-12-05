@@ -44,7 +44,7 @@ const queueEl = $('#queue');
 let tasks = [];
 let tasksTruncated = false;
 let failedLoad = null;
-let orderRefreshFailed = 0;
+let orderRefreshFailed = false;
 let listRequest = 0;
 let appliedListRequest = 0;
 let lastDoneRequest = 0;
@@ -98,8 +98,8 @@ function showOrderRejection(batch) {
   renderMessage();
 }
 
-function showOrderRefreshFailure(request) {
-  orderRefreshFailed = Math.max(orderRefreshFailed, request);
+function showOrderRefreshFailure() {
+  orderRefreshFailed = true;
   renderMessage();
 }
 
@@ -124,7 +124,7 @@ function showList(view, request, { batch, reconciling = false, completions }) {
   appliedListRequest = request;
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
   if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
-  if (orderCovered(committedOrder) && request > orderRefreshFailed) orderRefreshFailed = 0;
+  if (orderCovered(committedOrder)) orderRefreshFailed = false;
   if (request > (failedLoad ?? 0)) failedLoad = 0;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // Genuine rejections still outlive reads started before the feedback.
@@ -157,7 +157,7 @@ async function load({ reconciling = false, refresh = false } = {}) {
     if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
     const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < listCutoff());
     if (request >= listCutoff() && committedOrder.committedAt > appliedListRequest) {
-      if (committedOrder.unordered || recoveryNeedsSnapshot) showOrderRefreshFailure(request);
+      if (committedOrder.unordered || recoveryNeedsSnapshot) showOrderRefreshFailure();
     }
     if (reconciling) {
       reconciliationRequest = 0;
@@ -407,7 +407,7 @@ async function saveOrder(ids) {
     if (orderWrites.delete(write)) {
       if (!write.unordered && write.committedAt === listCutoff()) {
         if (replacingRecovery && !reconcileOrder && !reconciliationRequest && !recoveringOrder)
-          showOrderRefreshFailure(write.committedAt);
+          showOrderRefreshFailure();
         else recoveringOrder = write;
       }
       refreshAfterOverlappingWrites();
