@@ -13,21 +13,18 @@ acceptance test lands.
 | Q1  | How to get data out of Milanote | Route A, Milanote's official Markdown + ZIP export. Route B (Milanote's own board data) was tested and then dropped, see U1.2. |
 | Q2  | Boards already imported         | Move them to Trash, then re-import. They stay restorable until Trash is emptied.                                               |
 | Q3  | How the import runs             | A one-off script, run together. No import UI in the app.                                                                       |
-| Q4  | Offline on iPhone               | Network-first service worker. The app and the last-loaded boards open offline. No offline editing (roadmap D4 stands).         |
+| Q4  | Offline on iPhone               | See the [current offline behavior](../README.md#when-the-connection-drops).                                                    |
 | Q5  | App icon                        | A serif "M" (Fraunces) in the accent blue `#2f6df0` on white.                                                                  |
 | Q6  | Order                           | U2 first, then U1.                                                                                                             |
 
 ## U2 · Mila as an iPhone app (PWA)
 
 The goal: adding Mila to the Home Screen from Safari's Share menu gives it its
-own icon, name and colours. It opens full screen with no address bar. With no
-connection it still launches and shows the boards as they were last loaded.
+own icon, name and colours. It opens full screen with no address bar.
 
 Already in place: Tailscale Serve provides HTTPS, which a service worker
 requires. The page uses `viewport-fit=cover`, and the mobile chrome already
-pads `env(safe-area-inset-*)`. There is an in-app back button (`#mBack`). A
-failed write toasts "Could not save — check your connection" (`api.js`
-`write`).
+pads `env(safe-area-inset-*)`. There is an in-app back button (`#mBack`).
 
 - [x] **U2.1 Manifest and icons.**
   - `public/manifest.webmanifest`:
@@ -72,7 +69,7 @@ failed write toasts "Could not save — check your connection" (`api.js`
   - The Playwright part is in `e2e/mobile-board.spec.js`. The owner ran all four
     iPhone checks on the home server on 2026-10-28, and they passed.
 
-Out of scope: offline editing, Web Share Target (iOS doesn't support it) and
+U2 excluded offline editing, Web Share Target (iOS doesn't support it) and
 push notifications.
 
 ## U1 · Everything from Milanote into milaclone

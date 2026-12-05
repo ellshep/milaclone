@@ -109,6 +109,7 @@ function announceCachedRead(epoch, cutoff) {
   if (epoch >= disconnectedEpoch) setOffline(cutoff);
 }
 
+// A deferred cache hit reports an outage only after its caller accepts the data.
 export function acceptCachedRead(data) {
   const epochs = cachedReads.get(data);
   if (cachedReads.delete(data)) announceCachedRead(epochs.epoch, epochs.cutoff);

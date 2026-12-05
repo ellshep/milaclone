@@ -18,8 +18,7 @@ import { acceptCachedRead, isCachedRead } from './connection.js';
 
 // Each board visit is a history entry, so browser Back/Forward walk between
 // boards. `replace` is for the initial load and fallbacks that shouldn't add one.
-// A later call wins: fast Back presses can overlap, and a stale fetch finishing
-// last must not push its board back over the newer one.
+// New navigation intent wins even when an earlier board request finishes later.
 let navSeq = 0;
 let requestSeq = 0;
 let appliedSeq = 0;
