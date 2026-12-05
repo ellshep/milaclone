@@ -72,7 +72,7 @@ let sequence = 0;
 let disconnectedEpoch = 0;
 let confirmedEpoch = 0;
 let failedEpoch = 0;
-const cachedReads = new WeakSet();
+const cachedReads = new WeakMap();
 
 export function connectionEpoch() {
   return ++sequence;
@@ -106,7 +106,8 @@ export function setOnline(epoch = connectionEpoch(), cutoff = epoch) {
 }
 
 export function acceptCachedRead(data) {
-  if (cachedReads.delete(data)) setOffline(connectionEpoch());
+  const cutoff = cachedReads.get(data);
+  if (cachedReads.delete(data)) setOffline(cutoff);
 }
 
 export function isCachedRead(data) {
@@ -141,13 +142,12 @@ export async function readJSON(url, { requireOk = false, deferCache = false, inc
         );
       return null;
     }
-    const json = await response.json();
-    const data = includeErrorStatus && !response.ok ? { ...json, errorStatus: response.status } : json;
-    if (cached) {
-      if (!deferCache) setOffline(connectionEpoch());
-      else if (data && typeof data === 'object') cachedReads.add(data);
-    } else if (!unavailable) confirmRead(epoch, cutoff, startedOnline);
-    return data;
+    const data = await response.json();
+    if (cached && response.ok) {
+      if (!deferCache) setOffline(cutoff);
+      else if (data && typeof data === 'object') cachedReads.set(data, cutoff);
+    } else if (!cached && !unavailable) confirmRead(epoch, cutoff, startedOnline);
+    return includeErrorStatus && !response.ok ? { ...data, errorStatus: response.status } : data;
   } catch (error) {
     setOffline(epoch);
     throw error;

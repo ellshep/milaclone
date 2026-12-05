@@ -113,6 +113,79 @@ it.each(['reload', 'open'])('a later cached %s cannot replace a board confirmed 
   expect(isOffline()).toBe(false);
 });
 
+it('falls back to Home when a live 404 finishes after the later cached open', async () => {
+  const { id } = RECIPES.canvas;
+  await openCanvas(HOME.canvas.id, { replace: true });
+  history.replaceState({ i: 1 }, '', '#' + id);
+  const missing = Promise.withResolvers();
+  const cached = () => Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } });
+  fetch.mockReturnValueOnce(missing.promise).mockResolvedValueOnce(cached());
+  const opened = openCanvas(id);
+  await openCanvas(id);
+  expect(crumbs()).toEqual(['Home', 'Cached recipes']);
+  expect(isOffline()).toBe(true);
+
+  missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+  await opened;
+  expect(crumbs()).toEqual(['Home']);
+  expect(location.hash).toBe('#' + HOME.canvas.id);
+  expect(isOffline()).toBe(false);
+
+  fetch.mockResolvedValueOnce(cached());
+  await openCanvas(id);
+  expect(crumbs()).toEqual(['Home', 'Cached recipes']);
+  expect(isOffline()).toBe(true);
+});
+
+it('keeps a live reload 404 that finishes after a later cached reload', async () => {
+  const { id } = RECIPES.canvas;
+  await openCanvas(id, { replace: true });
+  const missing = Promise.withResolvers();
+  const live = Promise.withResolvers();
+  const cached = title => Response.json(recipesNamed(title), { headers: { 'X-Mila-Cache': 'hit' } });
+  fetch
+    .mockReturnValueOnce(missing.promise)
+    .mockReturnValueOnce(live.promise)
+    .mockResolvedValueOnce(cached('First cached recipes'));
+  const reloaded = reloadView();
+  const restoring = reloadView();
+  await reloadView();
+  expect(state.view.canvas.title).toBe('First cached recipes');
+  expect(isOffline()).toBe(true);
+
+  missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+  await reloaded;
+  expect(isOffline()).toBe(false);
+  fetch.mockResolvedValueOnce(cached('Second cached recipes'));
+  await reloadView();
+  expect(state.view.canvas.title).toBe('First cached recipes');
+  expect(isOffline()).toBe(false);
+
+  live.resolve(Response.json(recipesNamed('Restored recipes')));
+  await restoring;
+  expect(state.view.canvas.title).toBe('Restored recipes');
+  expect(location.hash).toBe('#' + id);
+  expect(isOffline()).toBe(false);
+});
+
+it('honors the newer live snapshot even after applying a cached one', async () => {
+  const { id } = RECIPES.canvas;
+  await openCanvas(id, { replace: true });
+  const missing = Promise.withResolvers();
+  fetch
+    .mockReturnValueOnce(missing.promise)
+    .mockResolvedValueOnce(Response.json(recipesNamed('Restored recipes')))
+    .mockResolvedValueOnce(Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } }));
+  const opened = openCanvas(id);
+  await reloadView();
+  await reloadView();
+  expect(state.view.canvas.title).toBe('Cached recipes');
+  missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+  await opened;
+  expect(state.view.canvas.title).toBe('Cached recipes');
+  expect(location.hash).toBe('#' + id);
+});
+
 describe('board history during a pending navigation', () => {
   beforeAll(initNav);
 

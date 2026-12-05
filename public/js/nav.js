@@ -23,22 +23,21 @@ import { acceptCachedRead, isCachedRead } from './connection.js';
 let navSeq = 0;
 let requestSeq = 0;
 let appliedSeq = 0;
+let appliedLiveSeq = 0;
 let displayedMissingSeq = 0;
 let navTarget = null;
 const pendingOpens = new Map();
 let missingOpen = null;
 
-const isLiveMissing = view => view?.errorStatus === 404 && !isCachedRead(view);
-
 async function readSnapshot(id, seq) {
   const view = await api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
-  if (isLiveMissing(view) && id === state.view.canvas?.id && !isStaleSnapshot(id, seq))
+  if (view?.errorStatus === 404 && id === state.view.canvas?.id && !isStaleMissing(id, seq))
     displayedMissingSeq = Math.max(displayedMissingSeq, seq);
   return view;
 }
 
-function isStaleSnapshot(id, seq) {
-  return id === state.view.canvas?.id && seq < appliedSeq;
+function isStaleMissing(id, seq) {
+  return id === state.view.canvas?.id && seq < appliedLiveSeq;
 }
 
 function isUsableSnapshot(id, seq, view) {
@@ -49,7 +48,10 @@ function isUsableSnapshot(id, seq, view) {
 }
 
 function applySnapshot(id, seq, view) {
-  if (isStaleSnapshot(id, seq)) return false;
+  const sameBoard = id === state.view.canvas?.id;
+  if (sameBoard && !displayedMissingSeq && seq < appliedSeq) return false;
+  if (!isCachedRead(view)) appliedLiveSeq = seq;
+  else if (!sameBoard) appliedLiveSeq = 0;
   appliedSeq = seq;
   displayedMissingSeq = 0;
   state.view = view;
@@ -66,7 +68,7 @@ function eligibleMissingOpen(id) {
     id === navTarget &&
     missingOpen &&
     matchesOpenHash(id, missingOpen.hash) &&
-    !isStaleSnapshot(id, missingOpen.seq)
+    !isStaleMissing(id, missingOpen.seq)
   ) {
     return missingOpen;
   }
@@ -90,7 +92,7 @@ export async function openCanvas(id, { replace = false } = {}) {
   // queued): that navigation wins, so don't overwrite its hash with ours.
   const matchesHash = matchesOpenHash(id, hashAtStart);
   const usable = matchesHash && isUsableSnapshot(id, seq, view);
-  if (matchesHash && isLiveMissing(view) && (!missingOpen || seq > missingOpen.seq))
+  if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq))
     missingOpen = { seq, hash: hashAtStart, view };
   if (
     missingOpen &&
