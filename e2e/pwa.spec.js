@@ -48,7 +48,6 @@ test.describe('offline', () => {
     await page.reload();
     await expect(page.locator('.item.type-note')).toContainText('Still here offline');
 
-    // #243: the banner on a reopened board must come from a cache hit, not a failed startup read.
     const startupReads = ['/api/root', '/api/canvas/' + id, '/api/todos'];
     await expect
       .poll(() =>
@@ -72,6 +71,52 @@ test.describe('offline', () => {
       expect(await response.headerValue('x-mila-cache')).toBe('hit');
     }
     await expect(page.locator('#offline-banner')).toBeVisible();
+  });
+
+  test('shows the offline banner for a cached board while the browser is online', async ({
+    page,
+    context,
+    request,
+  }) => {
+    const id = await freshCanvas(page);
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    const created = await request.post('/api/item', {
+      data: { canvasId: id, type: 'note', x: 300, y: 200, data: { body: 'From the cached board' } },
+    });
+    expect(created.ok()).toBe(true);
+    const { id: noteId } = await created.json();
+    const path = '/api/canvas/' + id;
+    await page.reload();
+    const note = page.locator(`[data-id="${noteId}"]`);
+    await expect(note).toContainText('From the cached board');
+    await expect
+      .poll(() =>
+        page.evaluate(
+          async ({ path, noteId }) => {
+            const cached = await caches.match(path);
+            return (await cached?.json())?.items.some(item => item.id === noteId);
+          },
+          { path, noteId }
+        )
+      )
+      .toBe(true);
+    await page.locator('#crumbs .crumb').first().click();
+    await expect(page.locator('#crumbs .crumb.current')).toHaveText('Home');
+    await expect(note).toHaveCount(0);
+
+    const banner = page.locator('#offline-banner');
+    await expect(banner).toBeEmpty();
+    expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+    await context.route('**' + path, route => (route.request().serviceWorker() ? route.abort() : route.continue()));
+    const read = page.waitForResponse(response => new URL(response.url()).pathname === path);
+    await page.evaluate(id => (location.hash = id), id);
+    const response = await read;
+    expect(response.status()).toBe(200);
+    expect(response.fromServiceWorker()).toBe(true);
+    expect(await response.headerValue('x-mila-cache')).toBe('hit');
+    await expect(note).toContainText('From the cached board');
+    expect(await page.evaluate(() => navigator.onLine)).toBe(true);
+    await expect(banner).toBeVisible();
   });
 
   // #167: an upload never reaches the offline cache, so one purged from Trash can't be served from it.
