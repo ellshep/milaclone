@@ -1,4 +1,11 @@
 // Shared server connection indicator for the board, Quick notes and Focus.
+if (!document.head.querySelector('link[rel="stylesheet"][href="/connection.css"]')) {
+  const stylesheet = document.createElement('link');
+  stylesheet.rel = 'stylesheet';
+  stylesheet.href = '/connection.css';
+  document.head.append(stylesheet);
+}
+
 const banner = document.createElement('div');
 banner.setAttribute('role', 'status');
 banner.setAttribute('aria-live', 'polite');

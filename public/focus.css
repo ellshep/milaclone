@@ -89,19 +89,6 @@ ol {
   padding: 0;
 }
 
-.focus-header {
-  position: fixed;
-  top: calc(34px + env(safe-area-inset-top));
-  right: calc(22px + env(safe-area-inset-right));
-  z-index: 3;
-}
-
-@media (max-width: 480px) {
-  .focus-header {
-    top: calc(50px + env(safe-area-inset-top));
-  }
-}
-
 .focus-header,
 .controls {
   display: flex;
@@ -118,7 +105,6 @@ ol {
 
 body:hover :is(.controls, #refresh),
 .focus-header:focus-within :is(.controls, #refresh),
-#offline-banner:not(:empty) ~ .focus-header #refresh,
 [data-focus-load-failed] #refresh {
   opacity: 1;
 }
