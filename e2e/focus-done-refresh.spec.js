@@ -7,8 +7,10 @@ const {
   books,
   rent,
   milk,
+  unavailable,
   holdResponseBodies,
   countFocusReads,
+  watchFocusRead,
 } = require('./focus-response-fixtures');
 
 for (const scenario of ['manual', 'visibility', 'cropped', 'contains the completed task']) {
@@ -40,6 +42,82 @@ for (const scenario of ['manual', 'visibility', 'cropped', 'contains the complet
     if (compatible) await expect(titles).toHaveText([rent.text]);
     else await expect(titles).toHaveCount(0);
     expect(await readCount()).toBe(1);
+  });
+}
+
+for (const settlement of ['replacement fails first', 'compatible read succeeds first', 'body is ready during Done']) {
+  test(`Focus applies a compatible order recovery when the ${settlement}`, async ({ page }) => {
+    const saved = { tasks: [milk, { ...books, tier: 'queue' }], counts: { open: 2 } };
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, milk, rent], counts: { open: 3 } } }));
+    await page.route('**' + orderWrite, route => {
+      expect(route.request().postDataJSON()).toEqual({ ids: [] });
+      return route.fulfill({ contentType: 'application/json', body: '{"tasks":' });
+    });
+    const finishing = Promise.withResolvers();
+    await page.route(`**/api/focus/${rent.id}/done`, route => finishing.resolve(route));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
+    const countReads = await countFocusReads(page);
+    const [body] = await holdResponseBodies(page, '/api/focus?limit=all');
+    const [failure] = await watchFocusRead(page);
+    const [recovering, replacing] = [Promise.withResolvers(), Promise.withResolvers()];
+    await page.route(focusRead, route => replacing.resolve(route), { times: 1 });
+    await page.route(focusRead, route => recovering.resolve(route), { times: 1 });
+
+    await reset.click();
+    const recovery = await recovering.promise;
+    await page.getByRole('link', { name: 'Three' }).click();
+    const ring = page.getByRole('button', { name: `Hold to finish: ${rent.text}` });
+    await ring.evaluate(button => button.click());
+    const done = await finishing.promise;
+    const titles = page.locator('#three .title');
+    const warning = page.getByText("Couldn't refresh the saved order. Use Refresh to try again.", { exact: true });
+    const applyRecovery = async () => {
+      await recovery.fulfill({ json: saved });
+      await body.reading;
+      body.release();
+      await body.settled;
+    };
+
+    const deferred = settlement === 'body is ready during Done';
+    if (deferred) {
+      await applyRecovery();
+      await expect(titles).toHaveText([books.text, milk.text, rent.text]);
+    }
+    await done.fulfill({ json: { ok: true } });
+    await expect(ring).toHaveCount(0);
+    if (deferred) {
+      await expect(titles).toHaveText([milk.text, books.text]);
+      expect(await countReads()).toBe(1);
+      return;
+    }
+    const replacement = await replacing.promise;
+    const failReplacement = async () => {
+      await replacement.fulfill({ ...unavailable, headers: failure.headers });
+      await failure.handled;
+    };
+    const failureFirst = settlement === 'replacement fails first';
+    if (failureFirst) {
+      await failReplacement();
+      await expect(warning).toBeVisible();
+      await expect(titles).toHaveText([books.text, milk.text]);
+    }
+    await applyRecovery();
+    await expect(titles).toHaveText([milk.text, books.text]);
+    if (!failureFirst) {
+      await failReplacement();
+      await expect(warning).toBeHidden();
+      await expect(page.locator('#offline-banner')).toBeHidden();
+      await expect(titles).toHaveText([milk.text, books.text]);
+    } else {
+      await expect(warning).toBeVisible();
+      await page.route(focusRead, route => route.fulfill({ json: saved }), { times: 1 });
+      await page.getByRole('button', { name: 'Refresh' }).click();
+      await expect(warning).toBeHidden();
+    }
+    expect(await countReads()).toBe(failureFirst ? 3 : 2);
   });
 }
 

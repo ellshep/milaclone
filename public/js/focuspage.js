@@ -44,7 +44,7 @@ const queueEl = $('#queue');
 let tasks = [];
 let tasksTruncated = false;
 let failedLoad = null;
-let orderRefreshFailed = false;
+let orderRefreshFailed = 0;
 let listRequest = 0;
 let appliedListRequest = 0;
 let lastDoneRequest = 0;
@@ -67,7 +67,6 @@ let rejectedOrder = { batch: -1, request: 0 };
 let recoveringOrder = null;
 let reconcileOrder = false;
 let reconciliationRequest = 0;
-let deferredList = null;
 let deferredRingOrder = false;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
@@ -99,8 +98,8 @@ function showOrderRejection(batch) {
   renderMessage();
 }
 
-function showOrderRefreshFailure() {
-  orderRefreshFailed = true;
+function showOrderRefreshFailure(request) {
+  orderRefreshFailed = Math.max(orderRefreshFailed, request);
   renderMessage();
 }
 
@@ -110,13 +109,7 @@ function showList(view, request, { batch, reconciling = false, completions }) {
     if (!completions?.size || request < Math.max(appliedListRequest, committedOrder.committedAt)) return;
     if (view.counts?.open !== view.tasks.length || view.tasks.some(task => completions.has(task.id))) return;
   }
-  if (reconciling && request !== reconciliationRequest) return;
-  if (reconciling && busyForReconciliation()) {
-    deferredList = { view, request, batch };
-    return;
-  }
   if (request >= reconciliationRequest) reconciliationRequest = 0;
-  if (!reconciliationRequest) deferredList = null;
   tasks = view.tasks;
   tasksTruncated = view.counts?.open > tasks.length;
   for (const [id, row] of saving) {
@@ -131,7 +124,7 @@ function showList(view, request, { batch, reconciling = false, completions }) {
   appliedListRequest = request;
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
   if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
-  if (orderCovered(committedOrder)) orderRefreshFailed = false;
+  if (orderCovered(committedOrder) && request > orderRefreshFailed) orderRefreshFailed = 0;
   if (request > (failedLoad ?? 0)) failedLoad = 0;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // Genuine rejections still outlive reads started before the feedback.
@@ -147,20 +140,24 @@ async function load({ reconciling = false, refresh = false } = {}) {
   const preserveList =
     reconcileOrder || reconciliationRequest || recoveringOrder || committedOrder.committedAt > appliedListRequest;
   if (reconciling) reconciliationRequest = request;
-  const completions = reconciling ? null : new Map();
-  if (completions) pendingListReads.add(completions);
+  const read = { request, batch, reconciling, completions: new Map() };
+  pendingListReads.add(read);
   try {
     const view = await readJSON('/api/focus?limit=all', { requireOk: true });
-    if (completions && Array.isArray(view?.tasks)) {
-      for (const animation of completions.values()) await animation;
+    if (Array.isArray(view?.tasks)) {
+      for (const animation of read.completions.values()) await animation;
+      if (reconciling && busyForReconciliation()) {
+        read.deferredView = view;
+        return;
+      }
     }
-    showList(view, request, { batch, reconciling, completions });
+    showList(view, request, read);
   } catch {
     const cutoff = refresh ? appliedListRequest : listCutoff();
     if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
     const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < listCutoff());
     if (request >= listCutoff() && committedOrder.committedAt > appliedListRequest) {
-      if (committedOrder.unordered || recoveryNeedsSnapshot) showOrderRefreshFailure();
+      if (committedOrder.unordered || recoveryNeedsSnapshot) showOrderRefreshFailure(request);
     }
     if (reconciling) {
       reconciliationRequest = 0;
@@ -171,7 +168,7 @@ async function load({ reconciling = false, refresh = false } = {}) {
     failedLoad = Math.max(request, failedLoad ?? 0);
     return tasks.length ? renderMessage() : render();
   } finally {
-    pendingListReads.delete(completions);
+    if (!read.deferredView) pendingListReads.delete(read);
   }
 }
 
@@ -182,15 +179,15 @@ function markOverlappingOrders() {
 function refreshAfterOverlappingWrites() {
   if (deferredRingOrder && !saving.size) render();
   if (busyForReconciliation()) return;
+  for (const read of [...pendingListReads].reverse()) {
+    if (!read.deferredView) continue;
+    pendingListReads.delete(read);
+    showList(read.deferredView, read.request, read);
+  }
   const needsRecovery = reconciliationRequest ? reconciliationRequest < listCutoff() : recoveringOrder;
   if (reconcileOrder || needsRecovery) {
     reconcileOrder = false;
-    deferredList = null;
     void load({ reconciling: true });
-  } else if (deferredList) {
-    const { view, request, batch } = deferredList;
-    deferredList = null;
-    showList(view, request, { batch, reconciling: true });
   }
 }
 
@@ -292,7 +289,7 @@ async function finish(li) {
   if (ok) {
     const cutoff = connectionEpoch();
     lastDoneRequest = ++listRequest;
-    for (const completions of pendingListReads) completions.set(id, animation);
+    for (const read of pendingListReads) read.completions.set(id, animation);
     void response
       .json()
       .then(() => setOnline(epoch, cutoff))
@@ -410,7 +407,7 @@ async function saveOrder(ids) {
     if (orderWrites.delete(write)) {
       if (!write.unordered && write.committedAt === listCutoff()) {
         if (replacingRecovery && !reconcileOrder && !reconciliationRequest && !recoveringOrder)
-          showOrderRefreshFailure();
+          showOrderRefreshFailure(write.committedAt);
         else recoveringOrder = write;
       }
       refreshAfterOverlappingWrites();
