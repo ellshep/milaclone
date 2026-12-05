@@ -11,6 +11,7 @@ const {
   unavailable,
   holdResponseBodies,
   watchFocusRead,
+  countFocusReads,
   captureDoneRequests,
 } = require('./focus-response-fixtures');
 
@@ -48,6 +49,65 @@ test('Focus keeps a newer visibility retry when an older snapshot applies', asyn
   await expect(titles).toHaveText([milk.text]);
   await expect(retry).toBeHidden();
 });
+
+for (const reconcileFirst of [false, true]) {
+  test(`Focus keeps a visibility retry with reconciliation ${reconcileFirst ? 'first' : 'last'}`, async ({ page }) => {
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+    await page.route('**' + orderWrite, route => route.fulfill({ contentType: 'application/json', body: '{"tasks":' }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
+    const readCount = await countFocusReads(page);
+    const [body] = await holdResponseBodies(page, '/api/focus?limit=all');
+    const reconciliation = Promise.withResolvers();
+    await page.route(focusRead, route => reconciliation.resolve(route), { times: 1 });
+    await reset.click();
+    const earlier = await reconciliation.promise;
+    const committed = [rent, { ...books, tier: 'queue' }];
+    await earlier.fulfill({ json: { tasks: committed } });
+    await body.reading;
+
+    const refreshing = Promise.withResolvers();
+    const [outcome] = await watchFocusRead(page);
+    await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+    const rentRow = page.locator('#list .row').filter({ hasText: rent.text });
+    await rentRow.focus();
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const newer = await refreshing.promise;
+
+    const titles = page.locator('#list .row-title');
+    const applyReconciliation = async () => {
+      body.release();
+      await body.settled;
+      await expect(titles).toHaveText([rent.text, books.text]);
+      await expect(rentRow).toBeFocused();
+    };
+    if (reconcileFirst) await applyReconciliation();
+    await newer.fulfill({ ...unavailable, headers: outcome.headers });
+    await outcome.handled;
+    const banner = page.locator('#offline-banner');
+    const retry = page.getByText("Can't reach the board. Use refresh to try again.");
+    await expect(banner).toBeVisible();
+    await expect(titles).toHaveText(reconcileFirst ? [rent.text, books.text] : [books.text, rent.text]);
+    await expect(rentRow).toBeFocused();
+    if (!reconcileFirst) await applyReconciliation();
+
+    const probe = page.waitForResponse('**/api/health?check');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    expect((await probe).ok()).toBe(true);
+    await expect(banner).toBeHidden();
+    await expect(retry).toBeVisible();
+    const refresh = page.getByRole('button', { name: 'Refresh' });
+    await page.mouse.move(-10, -10);
+    await expect(refresh).toHaveCSS('opacity', '1');
+    expect(await readCount()).toBe(2);
+
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [...committed, milk] } }), { times: 1 });
+    await refresh.click();
+    await expect(titles).toHaveText([rent.text, books.text, milk.text]);
+    await expect(retry).toBeHidden();
+  });
+}
 
 test('Focus keeps a failed Refresh visible below the order rejection after recovery', async ({ page }) => {
   const tasks = [{ ...books, tier: 'placed' }, rent];

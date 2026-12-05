@@ -35,7 +35,9 @@ const $ = sel => document.querySelector(sel);
 const threeEl = $('#three');
 const listEl = $('#list');
 const emptyEl = $('#empty');
-const doneErrorsEl = $('#done-errors');
+const doneErrorsEl = Object.assign(el('p', 'empty'), { id: 'done-errors', hidden: true });
+doneErrorsEl.setAttribute('role', 'status');
+emptyEl.after(doneErrorsEl);
 const resetBtn = $('#reset');
 const queueEl = $('#queue');
 
@@ -145,22 +147,18 @@ function showList(view, request, { batch, reconciling = false }) {
   render();
 }
 
-const hasOrderRecovery = () => reconcileOrder || reconciliationRequest || recoveringOrder;
-
-async function load({ reconciling = false, manual = false, visibility = false } = {}) {
+async function load({ reconciling = false, refresh = false } = {}) {
   if (holds.size() || saving.size) return;
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
   const batch = reconciling ? orderBatch : committedOrder.batch;
-  const recovering = hasOrderRecovery();
-  const preserveList = recovering || committedOrder.committedAt > appliedListRequest;
-  const orderedVisibility = visibility && !recovering && (!preserveList || !committedOrder.unordered);
+  const preserveList =
+    reconcileOrder || reconciliationRequest || recoveringOrder || committedOrder.committedAt > appliedListRequest;
   if (reconciling) reconciliationRequest = request;
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
-    const visibilityRetry = orderedVisibility && !hasOrderRecovery() && request >= committedOrder.committedAt;
-    const cutoff = manual || visibilityRetry ? appliedListRequest : lastListSuccess;
+    const cutoff = refresh ? appliedListRequest : lastListSuccess;
     if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
     const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < lastListSuccess);
     if (request >= lastListSuccess && committedOrder.committedAt > appliedListRequest) {
@@ -171,7 +169,7 @@ async function load({ reconciling = false, manual = false, visibility = false } 
       recoveringOrder = null;
       return;
     }
-    if (!manual && !visibilityRetry && failedLoad === 0 && (preserveList || writingDone)) return;
+    if (!refresh && failedLoad === 0 && (preserveList || writingDone)) return;
     failedLoad = Math.max(request, failedLoad ?? 0);
     return tasks.length ? renderMessage() : render();
   }
@@ -444,10 +442,10 @@ resetBtn.addEventListener('click', () => saveOrder([]));
 
 // ---- Controls and refetching ---------------------------------------------------
 
-$('#refresh').addEventListener('click', () => load({ manual: true }));
+$('#refresh').addEventListener('click', () => load({ refresh: true }));
 window.addEventListener('hashchange', render);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') load({ visibility: true });
+  if (document.visibilityState === 'visible') load({ refresh: true });
 });
 
 load();
