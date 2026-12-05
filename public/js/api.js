@@ -36,6 +36,8 @@ async function write(url, init, { queued = false } = {}) {
   return null;
 }
 
+export const retryDelay = n => (n <= 6 ? Math.min(60000, 1000 * 2 ** n) : null);
+
 // Browsers refuse keepalive requests once the bodies in flight together pass
 // 64 KB (in bytes), so a save asks for keepalive only while it fits under that;
 // a big one goes out as a normal request.
@@ -89,11 +91,11 @@ export const api = {
     return write('/api/item', json('POST', body));
   },
   // `keepalive` lets a save started while the page is closing still reach the server.
-  patch(id, body, options = {}) {
-    const { keepalive = false } = options;
+  patch(id, body, keepalive) {
+    const options = { queued: keepalive !== undefined };
     const init = json('PATCH', body);
     const size = keepalive ? utf8.encode(init.body).length : 0;
-    init.keepalive = keepalive && keepaliveBytes + size < KEEPALIVE_MAX;
+    init.keepalive = !!keepalive && keepaliveBytes + size < KEEPALIVE_MAX;
     if (!init.keepalive) return write('/api/item/' + id, init, options);
     keepaliveBytes += size;
     return write('/api/item/' + id, init, options).finally(() => (keepaliveBytes -= size));

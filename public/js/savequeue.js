@@ -1,5 +1,7 @@
 'use strict';
 
+import { retryDelay } from './api.js';
+
 // The auto-save protocol, shared by the canvas (editing.js) and Quick notes
 // (quicknotes.js). Each surface makes its own queue and keeps its own base, so
 // edits to the same list from both in one tab merge on the server instead of
@@ -47,9 +49,6 @@ export function adoptTaskMetadata(tasks, saved) {
   }
   return true;
 }
-
-// Six tries, 2 s doubling to 60 s (about two minutes), then stop.
-const retryDelay = n => (n <= 6 ? Math.min(60000, 1000 * 2 ** n) : null);
 
 export function createSaveQueue({ send, delay, current, onSaved = () => {} }) {
   const pending = new Map(); // id -> fields waiting to go out

@@ -145,18 +145,21 @@ function showList(view, request, { batch, reconciling = false }) {
   render();
 }
 
+const hasOrderRecovery = () => reconcileOrder || reconciliationRequest || recoveringOrder;
+
 async function load({ reconciling = false, manual = false, visibility = false } = {}) {
   if (holds.size() || saving.size) return;
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
   const batch = reconciling ? orderBatch : committedOrder.batch;
-  const preserveList = reconcileOrder || reconciliationRequest !== 0 || committedOrder.committedAt > appliedListRequest;
+  const recovering = hasOrderRecovery();
+  const preserveList = recovering || committedOrder.committedAt > appliedListRequest;
+  const orderedVisibility = visibility && !recovering && (!preserveList || !committedOrder.unordered);
   if (reconciling) reconciliationRequest = request;
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
-    const visibilityRetry =
-      visibility && !preserveList && !reconcileOrder && !reconciliationRequest && request >= committedOrder.committedAt;
+    const visibilityRetry = orderedVisibility && !hasOrderRecovery() && request >= committedOrder.committedAt;
     const cutoff = manual || visibilityRetry ? appliedListRequest : lastListSuccess;
     if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
     const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < lastListSuccess);
@@ -212,16 +215,10 @@ function render() {
   queueEl.hidden = m !== 'three' || queued < 1;
   renderMessage();
   renderDoneFailures();
-  if (m === 'three') {
-    deferredRingOrder = renderFocusRings(threeEl, tasks.slice(0, 3), {
-      buildTask,
-      meta,
-      isHeld: holds.has,
-      clearHold: holds.clear,
-    });
-  } else {
-    deferredRingOrder = false;
-  }
+  deferredRingOrder =
+    m === 'three'
+      ? renderFocusRings(threeEl, tasks.slice(0, 3), { buildTask, meta, isHeld: holds.has, clearHold: holds.clear })
+      : false;
   if (m === 'list' && focused && !focused.isConnected) {
     listEl.querySelector(`[data-key="${CSS.escape(focused.dataset.key)}"]`)?.focus({ preventScroll: true });
   } else if (m === 'three' && focused?.isConnected) focused.querySelector('.tab').focus({ preventScroll: true });

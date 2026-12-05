@@ -36,6 +36,52 @@ test('a refresh started during an order response body keeps the committed list i
   await expect(page.locator('#list .row-title')).toHaveText([rent.text, books.text]);
 });
 
+for (const bodyFirst of [false, true]) {
+  test(`Focus keeps a failed visibility retry with the order body ${bodyFirst ? 'first' : 'last'}`, async ({
+    page,
+  }) => {
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
+    const committed = [rent, { ...books, tier: 'queue' }];
+    await page.route('**' + orderWrite, route => route.fulfill({ json: { tasks: committed } }));
+    await page.goto('/focus#list');
+    const reset = page.getByRole('button', { name: 'Reset order' });
+    await expect(reset).toBeVisible();
+    const readCount = await countFocusReads(page);
+    const [body] = await holdResponseBodies(page, orderWrite);
+    await reset.click();
+    await body.reading;
+
+    const refreshing = Promise.withResolvers();
+    await page.route(focusRead, route => refreshing.resolve(route), { times: 1 });
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    const read = await refreshing.promise;
+    const titles = page.locator('#list .row-title');
+    const showCommitted = async () => {
+      body.release();
+      await body.settled;
+      await expect(titles).toHaveText([rent.text, books.text]);
+    };
+    if (bodyFirst) await showCommitted();
+    await read.fulfill(unavailable);
+
+    const retry = page.getByText("Can't reach the board. Use refresh to try again.");
+    const banner = page.locator('#offline-banner');
+    await expect(banner).toBeVisible();
+    if (!bodyFirst) await showCommitted();
+    const probe = page.waitForResponse('**/api/health?check');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    expect((await probe).ok()).toBe(true);
+    await expect(banner).toBeHidden();
+    await expect(retry).toBeVisible();
+    expect(await readCount()).toBe(1);
+
+    await page.route(focusRead, route => route.fulfill({ json: { tasks: [...committed, milk] } }), { times: 1 });
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await expect(titles).toHaveText([rent.text, books.text, milk.text]);
+    await expect(retry).toBeHidden();
+  });
+}
+
 test('an interrupted committed Focus order keeps the list when its fallback fails', async ({ page }) => {
   await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
   await page.goto('/focus#list');

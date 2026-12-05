@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../public/js/api.js';
+import { createSaveQueue } from '../../public/js/savequeue.js';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -87,7 +88,7 @@ it('an upload with an interrupted body rejects and leaves the existing banner vi
 });
 
 it.each([
-  ['queued edit', () => api.patch('i_1', { data: { text: 'Keep this edit' } }, { queued: true }), ''],
+  ['queued edit', () => api.patch('i_1', { data: { text: 'Keep this edit' } }, false), ''],
   ['one-shot create', calls.create, 'Could not confirm the change was saved'],
   ['one-shot patch', () => api.patch('i_1', { data: { locked: true } }), 'Could not confirm the change was saved'],
 ])('reports a late failure for a %s without undoing a newer recovery', async (_name, save, toast) => {
@@ -109,6 +110,24 @@ it.each([
   await expect(pending).resolves.toBeNull();
   expect(bannerText()).toBe('');
   expect(toastText()).toBe(toast);
+});
+
+it.each([false, true])('saves a queued edit with positional keepalive %s', async keepalive => {
+  const fetch = vi.fn(replies[503]);
+  vi.stubGlobal('fetch', fetch);
+  document.getElementById('toast').textContent = '';
+  const queue = createSaveQueue({ send: api.patch, delay: 400, current: () => 'Edited' });
+  queue.edit('i_1', { text: 'Edited' });
+  await queue.flush('i_1', { keepalive });
+  expect(fetch).toHaveBeenLastCalledWith('/api/item/i_1', expect.objectContaining({ method: 'PATCH', keepalive }));
+  expect(queue.pending('i_1')).toBe(true);
+  expect(toastText()).toBe('');
+  expect(bannerText()).toMatch(/^Offline/);
+
+  fetch.mockResolvedValueOnce(Response.json({ id: 'i_1', data: { text: 'Edited' } }));
+  await queue.flush('i_1');
+  expect(queue.pending('i_1')).toBe(false);
+  expect(bannerText()).toBe('');
 });
 
 describe.each(Object.keys(calls))('api.%s', name => {
