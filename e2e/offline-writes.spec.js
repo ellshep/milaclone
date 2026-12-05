@@ -1,8 +1,7 @@
 'use strict';
 
 // #160: creating or deleting a card while offline, or when the server refuses,
-// shows the usual save toast and leaves the board consistent (no throw, no
-// `{ error }` card in the view).
+// leaves the board consistent (no thrown error or `{ error }` card).
 
 const { test, expect } = require('@playwright/test');
 const { freshCanvas, place } = require('./helpers');
@@ -26,20 +25,22 @@ function pageErrors(page) {
   return errors;
 }
 
-test('placing a note offline toasts and adds no card', async ({ page, context }) => {
+test('placing a note offline adds no card', async ({ page }) => {
   await freshCanvas(page);
   const errors = pageErrors(page);
-  await context.setOffline(true);
-
+  await page.route('**/api/item', r =>
+    r.request().method() === 'POST' ? r.abort('internetdisconnected') : r.continue()
+  );
   await page.click('.tool[data-tool="note"]');
+  await expect(page.locator('#offline-banner')).toBeHidden();
   await page.mouse.click(600, 400);
-
-  await expect(page.locator('#toast')).toContainText('check your connection');
+  await expect(page.locator('#offline-banner')).toBeVisible();
   await expect(page.locator('#world .item')).toHaveCount(0);
+  await expect(page.locator('#toast')).toHaveText('Could not confirm the change was saved');
   expect(errors).toEqual([]);
 });
 
-test('deleting a card offline keeps it and does not say it moved to trash', async ({ page, context }) => {
+test('deleting a card offline keeps it and does not say it moved to trash', async ({ page }) => {
   const canvasId = await freshCanvas(page);
   const img = await api(page, 'POST', '/api/item', { canvasId, type: 'image', data: { src: '/x.png' } });
   await page.reload();
@@ -47,16 +48,16 @@ test('deleting a card offline keeps it and does not say it moved to trash', asyn
   await card.click();
   await expect(card).toHaveClass(/selected/);
   const errors = pageErrors(page);
-  await context.setOffline(true);
-
+  await page.route('**/api/item/' + img.id, r =>
+    r.request().method() === 'DELETE' ? r.abort('internetdisconnected') : r.continue()
+  );
+  await expect(page.locator('#offline-banner')).toBeHidden();
   await page.keyboard.press('Delete');
-
-  await expect(page.locator('#toast')).toContainText('check your connection');
-  await expect(page.locator('#toast')).not.toContainText('Moved to trash');
+  await expect(page.locator('#offline-banner')).toBeVisible();
+  await expect(page.locator('#toast')).toHaveText('Could not confirm the change was saved');
   await expect(card).toBeVisible();
-  expect(errors).toEqual([]);
-  await context.setOffline(false);
   expect((await api(page, 'GET', '/api/canvas/' + canvasId)).items.map(i => i.id)).toEqual([img.id]);
+  expect(errors).toEqual([]);
 });
 
 test('placing a note on a board trashed elsewhere toasts the rejection and later redraws work', async ({ page }) => {

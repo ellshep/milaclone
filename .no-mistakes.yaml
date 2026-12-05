@@ -36,6 +36,7 @@ pr:
   intent:
     format: brief
 commit:
+  fix_message: 'chore(no-mistakes.{{.Step}}): {{.Summary}}'
   trailers:
     - 'Assisted-by: no-mistakes:{{.Agent}}:{{.Model}}'
 protected_paths:

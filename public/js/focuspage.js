@@ -15,12 +15,17 @@
 // and the digest never disagree. No polling: it refetches when the window
 // becomes visible again and from the refresh control.
 
+import { connectionEpoch, readJSON, setOnline } from './connection.js';
+import { attachFocusDrag } from './focusdrag.js';
+import { currentDoneRow, focusHolds, renderFocusRings, ringKey } from './focusrings.js';
 import { dueLabel, isFixed, placementAfterDrop } from './focusorder.js';
 
 const HOLD_MS = 900; // the ring's charge; focus.css reads it as --hold
 const TAP_MS = 300; // let go sooner than this and it was a tap: show the hint
 const CHEER_MS = 700; // green flood, check and pulse (focus.css .task.charged)
 const FADE_MS = 450; // focus.css .task.done
+const ORDER_REJECTED = "Couldn't save the new order. Try again.";
+const DONE_REJECTED = "Couldn't mark it done. Try again.";
 
 const TAB =
   '<svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="46" /><circle class="charge" cx="50" cy="50" r="46" pathLength="100" /></svg>' +
@@ -30,14 +35,45 @@ const $ = sel => document.querySelector(sel);
 const threeEl = $('#three');
 const listEl = $('#list');
 const emptyEl = $('#empty');
+const doneErrorsEl = Object.assign(el('p', 'empty'), { id: 'done-errors', hidden: true });
+doneErrorsEl.setAttribute('role', 'status');
+emptyEl.after(doneErrorsEl);
 const resetBtn = $('#reset');
 const queueEl = $('#queue');
 
 let tasks = [];
-const holds = new Map(); // task id → { at, timer } while its ring is held down
-let saving = 0; // Done saves in flight. Refetches wait while this or `holds` is non-empty.
+let tasksTruncated = false;
+let failedLoad = null;
+let orderRefreshFailed = false;
+let listRequest = 0;
+let appliedListRequest = 0;
+let lastDoneRequest = 0;
+const pendingListReads = new Set();
+const saving = new Map();
+const holds = focusHolds({
+  holdMs: HOLD_MS,
+  tapMs: TAP_MS,
+  onFinish: finish,
+  onEnd: refreshAfterOverlappingWrites,
+  canFinish: id => !saving.has(id),
+});
+const doneFailures = new Map();
+let writingDone = 0;
+const orderWrites = new Set();
+let orderBatch = 0;
+let committedOrder = { committedAt: 0, batch: 0 };
+let acceptedOrderBatch = 0;
+let rejectedOrder = { batch: -1, request: 0 };
+let recoveringOrder = null;
+let reconcileOrder = false;
+let reconciliationRequest = 0;
+let deferredRingOrder = false;
 
 const mode = () => (location.hash === '#list' ? 'list' : 'three');
+const hasUnconfirmedOrder = () => [...orderWrites].some(write => !write.committedAt);
+const busyForReconciliation = () => saving.size || hasUnconfirmedOrder() || holds.size() || isDragging();
+const orderCovered = write => write.committedAt > 0 && write.committedAt <= appliedListRequest;
+const listCutoff = () => Math.max(appliedListRequest, committedOrder.committedAt, lastDoneRequest);
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -46,46 +82,157 @@ function el(tag, cls, text) {
   return n;
 }
 
-function showMessage(text) {
+function renderMessage() {
+  let text = tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.';
+  if (failedLoad) text = "Can't reach the board. Use refresh to try again.";
+  if (orderRefreshFailed) text = "Couldn't refresh the saved order. Use Refresh to try again.";
+  if (rejectedOrder.batch >= 0) text = failedLoad || orderRefreshFailed ? `${ORDER_REJECTED} ${text}` : ORDER_REJECTED;
   emptyEl.textContent = text;
   emptyEl.hidden = !text;
+  document.body.toggleAttribute('data-focus-load-failed', failedLoad || orderRefreshFailed);
 }
 
-async function load() {
-  if (holds.size || saving) return;
-  try {
-    const r = await fetch('/api/focus?limit=all');
-    if (!r.ok) throw new Error(String(r.status));
-    tasks = (await r.json()).tasks;
-  } catch {
-    tasks = [];
-    render();
-    showMessage("Can't reach the board. Use refresh to try again.");
-    return;
+function showOrderRejection(batch) {
+  if (batch < Math.max(acceptedOrderBatch, rejectedOrder.batch)) return;
+  rejectedOrder = { batch, request: listRequest };
+  renderMessage();
+}
+
+function showOrderRefreshFailure() {
+  orderRefreshFailed = true;
+  renderMessage();
+}
+
+function showList(view, request, { batch, reconciling = false, completions }) {
+  if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
+  if (request < listCutoff()) {
+    if (!completions?.size || request < Math.max(appliedListRequest, committedOrder.committedAt)) return;
+    if (view.counts?.open !== view.tasks.length || view.tasks.some(task => completions.has(task.id))) return;
   }
+  if (request >= reconciliationRequest) reconciliationRequest = 0;
+  tasks = view.tasks;
+  tasksTruncated = view.counts?.open > tasks.length;
+  for (const [id, row] of saving) {
+    if (row) saving.set(id, currentDoneRow(row, tasks, tasksTruncated) ?? row);
+  }
+  const failed = [...doneFailures.values()];
+  doneFailures.clear();
+  for (const { row, request: rejectedAt } of failed) {
+    const task = currentDoneRow(row, tasks, tasksTruncated) ?? (request <= rejectedAt ? row : null);
+    if (task) doneFailures.set(ringKey(task), { row: task, request: rejectedAt });
+  }
+  appliedListRequest = request;
+  for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
+  if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
+  if (orderCovered(committedOrder)) orderRefreshFailed = false;
+  if (request > (failedLoad ?? 0)) failedLoad = 0;
+  acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
+  // Genuine rejections still outlive reads started before the feedback.
+  if (batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) rejectedOrder.batch = -1;
   render();
+}
+
+async function load({ reconciling = false, refresh = false } = {}) {
+  if (holds.size() || saving.size) return;
+  const request = ++listRequest;
+  // A read can supersede the body of an order already confirmed at its headers.
+  const batch = reconciling ? orderBatch : committedOrder.batch;
+  const preserveList =
+    reconcileOrder || reconciliationRequest || recoveringOrder || committedOrder.committedAt > appliedListRequest;
+  if (reconciling) reconciliationRequest = request;
+  const read = { request, batch, reconciling, completions: new Map() };
+  pendingListReads.add(read);
+  try {
+    const view = await readJSON('/api/focus?limit=all', { requireOk: true });
+    if (Array.isArray(view?.tasks)) {
+      for (const animation of read.completions.values()) await animation;
+      if (reconciling && busyForReconciliation()) {
+        read.deferredView = view;
+        return;
+      }
+    }
+    showList(view, request, read);
+  } catch {
+    const cutoff = refresh ? appliedListRequest : listCutoff();
+    if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
+    const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < listCutoff());
+    if (request >= listCutoff() && committedOrder.committedAt > appliedListRequest) {
+      if (committedOrder.unordered || recoveryNeedsSnapshot) showOrderRefreshFailure();
+    }
+    if (reconciling) {
+      reconciliationRequest = 0;
+      recoveringOrder = null;
+      return;
+    }
+    if (!refresh && failedLoad === 0 && (preserveList || writingDone)) return;
+    failedLoad = Math.max(request, failedLoad ?? 0);
+    return tasks.length ? renderMessage() : render();
+  } finally {
+    if (!read.deferredView) pendingListReads.delete(read);
+  }
+}
+
+function markOverlappingOrders() {
+  for (const write of orderWrites) if (!write.committedAt) write.unordered = true;
+}
+
+function refreshAfterOverlappingWrites() {
+  if (deferredRingOrder && !saving.size) render();
+  if (busyForReconciliation()) return;
+  for (const read of [...pendingListReads].reverse()) {
+    if (!read.deferredView) continue;
+    pendingListReads.delete(read);
+    showList(read.deferredView, read.request, read);
+  }
+  const needsRecovery = reconciliationRequest ? reconciliationRequest < listCutoff() : recoveringOrder;
+  if (reconcileOrder || needsRecovery) {
+    reconcileOrder = false;
+    void load({ reconciling: true });
+  }
 }
 
 function render() {
   const m = mode();
+  const focused = document.activeElement.closest(m === 'three' ? '#three .task' : '#list .row');
+  // Replacing or hiding the captured grip ends the drag without dropping it.
+  const interruptedDrag = m === 'three' ? cancelDrag() : renderList();
+  const held = holds.size();
+  if (m !== 'three') for (const li of threeEl.children) holds.clear(li);
   document.body.dataset.mode = m;
   for (const b of document.querySelectorAll('[data-mode-link]')) {
     b.setAttribute('aria-current', String(b.dataset.modeLink === m));
   }
   threeEl.hidden = m !== 'three';
   listEl.hidden = m !== 'list';
-  resetBtn.hidden = true;
+  resetBtn.hidden = m !== 'list' || !tasks.some(task => task.tier === 'placed');
   const queued = tasks.length - 3;
   queueEl.textContent = `${queued} in queue`;
   queueEl.hidden = m !== 'three' || queued < 1;
-  showMessage(tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.');
-  if (m === 'three') renderThree();
-  else renderList();
+  renderMessage();
+  renderDoneFailures();
+  deferredRingOrder =
+    m === 'three'
+      ? renderFocusRings(threeEl, tasks.slice(0, 3), { buildTask, meta, isHeld: holds.has, clearHold: holds.clear })
+      : false;
+  if (m === 'list' && focused && !focused.isConnected) {
+    listEl.querySelector(`[data-key="${CSS.escape(focused.dataset.key)}"]`)?.focus({ preventScroll: true });
+  } else if (m === 'three' && focused?.isConnected) focused.querySelector('.tab').focus({ preventScroll: true });
+  if (interruptedDrag || holds.size() < held) refreshAfterOverlappingWrites();
 }
 
 // ---- Three ---------------------------------------------------------------------
 
+function renderDoneFailures() {
+  const shown = mode() === 'three' ? tasks.slice(0, 3).map(ringKey) : [];
+  doneErrorsEl.textContent = [...doneFailures]
+    .filter(([key]) => !shown.includes(key))
+    .map(([, { row }]) => `${row.text} — ${DONE_REJECTED}`)
+    .join(' ');
+  doneErrorsEl.hidden = !doneErrorsEl.textContent;
+}
+
 function meta(task) {
+  if (doneFailures.has(ringKey(task))) return el('p', 'meta due overdue', DONE_REJECTED);
   const p = el('p', 'meta');
   const due = dueLabel(task);
   if (due) p.append(el('span', 'due ' + task.tier, due));
@@ -96,36 +243,14 @@ function meta(task) {
 function buildTask(task) {
   const li = el('li', 'task');
   li.dataset.id = task.id;
+  li.dataset.key = ringKey(task);
   li.style.setProperty('--hold', `${HOLD_MS}ms`);
   const body = el('div', 'body');
   body.append(el('p', 'title', task.text), meta(task));
   const tab = el('button', 'tab');
   tab.type = 'button';
   tab.innerHTML = TAB;
-  tab.addEventListener('pointerdown', e => {
-    if (e.button !== 0) return;
-    tab.setPointerCapture(e.pointerId);
-    startHold(li);
-  });
-  tab.addEventListener('pointerup', () => stopHold(li));
-  tab.addEventListener('pointercancel', () => stopHold(li));
-  tab.addEventListener('keydown', e => {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
-    e.preventDefault();
-    if (!e.repeat) startHold(li);
-  });
-  tab.addEventListener('keyup', e => {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
-    e.preventDefault();
-    stopHold(li);
-  });
-  tab.addEventListener('blur', () => stopHold(li));
-  tab.addEventListener('contextmenu', e => e.preventDefault()); // a long press is ours
-  // Screen readers activate with a click that no pointer or key made (detail 0):
-  // there's no way to hold, so finish at once.
-  tab.addEventListener('click', e => {
-    if (e.detail === 0 && !holds.has(li.dataset.id)) finish(li);
-  });
+  holds.bind(li, tab);
   const hint = el('span', 'hint', 'Hold to finish');
   hint.setAttribute('aria-hidden', 'true');
   const act = el('div', 'act');
@@ -134,78 +259,60 @@ function buildTask(task) {
   return li;
 }
 
-// Keyed by task id, so tasks that stay keep their place and state while a new
-// one slides in.
-function renderThree() {
-  const keep = new Map([...threeEl.children].map(li => [li.dataset.id, li]));
-  const next = tasks.slice(0, 3).map(task => {
-    let li = keep.get(task.id);
-    if (li) {
-      li.querySelector('.title').textContent = task.text;
-      li.querySelector('.meta').replaceWith(meta(task));
-    } else {
-      li = buildTask(task);
-      if (threeEl.children.length) li.classList.add('enter');
-    }
-    li.querySelector('.tab').setAttribute('aria-label', `Hold to finish: ${task.text}`);
-    return li;
-  });
-  threeEl.replaceChildren(...next);
-}
-
-function startHold(li) {
-  const id = li.dataset.id;
-  if (holds.has(id) || li.classList.contains('charged')) return;
-  li.classList.remove('hinting');
-  li.classList.add('holding');
-  const timer = setTimeout(() => {
-    holds.delete(id);
-    finish(li);
-  }, HOLD_MS);
-  holds.set(id, { at: performance.now(), timer });
-}
-
-// Let go early: the ring drains back. A tap shows "Hold to finish" for a moment.
-function stopHold(li) {
-  const hold = holds.get(li.dataset.id);
-  if (!hold) return;
-  clearTimeout(hold.timer);
-  holds.delete(li.dataset.id);
-  li.classList.remove('holding');
-  if (performance.now() - hold.at < TAP_MS) {
-    li.classList.add('hinting');
-    setTimeout(() => li.classList.remove('hinting'), 1800);
-  }
-}
-
 const pause = ms => new Promise(r => setTimeout(r, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : ms));
 
 async function finish(li) {
-  const id = li.dataset.id;
-  li.classList.remove('holding', 'hinting');
+  const { id, key } = li.dataset;
+  holds.clear(li);
+  li.classList.remove('hinting');
   li.classList.add('charged');
   navigator.vibrate?.(20);
-  saving++;
-  const cheer = pause(CHEER_MS);
-  let ok = false;
-  try {
-    ok = (await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' })).ok;
-  } catch {
-    ok = false;
+  saving.set(
+    id,
+    tasks.find(task => ringKey(task) === key)
+  );
+  if (orderWrites.size) {
+    reconcileOrder = true;
+    markOverlappingOrders();
   }
-  await cheer;
-  if (ok) {
+  writingDone++;
+  const cheer = pause(CHEER_MS);
+  const epoch = connectionEpoch();
+  const response = await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' }).catch(() => null);
+  writingDone--;
+  const ok = response?.ok;
+  const animation = cheer.then(async () => {
+    if (!ok) return;
     li.classList.add('done');
     await pause(FADE_MS);
+  });
+  if (ok) {
+    const cutoff = connectionEpoch();
+    lastDoneRequest = ++listRequest;
+    for (const read of pendingListReads) read.completions.set(id, animation);
+    void response
+      .json()
+      .then(() => setOnline(epoch, cutoff))
+      .catch(() => {});
   }
-  saving--;
+  await animation;
+  const row = saving.get(id);
+  saving.delete(id);
   if (!ok) {
     li.classList.remove('charged');
-    li.querySelector('.meta').replaceChildren(el('span', 'due overdue', "Couldn't mark it done. Try again."));
-    return;
+    const failed = row && (currentDoneRow(row, tasks, tasksTruncated) ?? row);
+    if (failed) {
+      const failedKey = ringKey(failed);
+      doneFailures.set(failedKey, { row: failed, request: listRequest });
+      threeEl.querySelector(`[data-key="${CSS.escape(failedKey)}"] .meta`)?.replaceWith(meta(failed));
+    }
+    renderDoneFailures();
+  } else {
+    for (const [key, { row }] of doneFailures) if (row.id === id) doneFailures.delete(key);
+    tasks = tasks.filter(t => t.id !== id);
+    render();
   }
-  tasks = tasks.filter(t => t.id !== id);
-  render();
+  refreshAfterOverlappingWrites();
 }
 
 // ---- List ----------------------------------------------------------------------
@@ -213,12 +320,24 @@ async function finish(li) {
 const GRIP =
   '<svg viewBox="0 0 10 16" aria-hidden="true"><g fill="currentColor"><circle cx="2" cy="2" r="1.5"/><circle cx="8" cy="2" r="1.5"/><circle cx="2" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="2" cy="14" r="1.5"/><circle cx="8" cy="14" r="1.5"/></g></svg>';
 
-const where = task => (task.boardTitle ? `${task.listTitle} in ${task.boardTitle}` : task.listTitle);
+let renderedList = '';
 
 function renderList() {
-  const rows = tasks.map((task, i) => {
+  const presentation = tasks.map(task => ({
+    id: task.id,
+    listId: task.listId,
+    tier: task.tier,
+    text: task.text,
+    due: dueLabel(task),
+    where: task.boardTitle ? `${task.listTitle} in ${task.boardTitle}` : task.listTitle,
+  }));
+  const signature = JSON.stringify(presentation);
+  if (signature === renderedList) return;
+  const interruptedDrag = cancelDrag();
+  const rows = presentation.map((task, i) => {
     const li = el('li', 'row ' + task.tier);
     li.dataset.id = task.id;
+    li.dataset.key = ringKey(task);
     if (i === 2) li.classList.add('cut');
     const grip = el('span', 'grip');
     if (!isFixed(task)) {
@@ -228,104 +347,83 @@ function renderList() {
       grip.innerHTML = GRIP;
     }
     const sub = el('p', 'row-meta');
-    const due = dueLabel(task);
-    if (due) sub.append(el('span', 'due ' + task.tier, due));
-    sub.append(el('span', 'where', where(task)));
+    if (task.due) sub.append(el('span', 'due ' + task.tier, task.due));
+    sub.append(el('span', 'where', task.where));
     const text = el('div', 'row-text');
     text.append(el('span', 'row-title', task.text), sub);
     li.append(grip, text);
     return li;
   });
   listEl.replaceChildren(...rows);
-  resetBtn.hidden = !tasks.some(t => t.tier === 'placed');
+  renderedList = signature;
+  return interruptedDrag;
 }
 
 async function saveOrder(ids) {
+  const unconfirmed = hasUnconfirmedOrder();
+  const batch = unconfirmed ? orderBatch : ++orderBatch;
+  const overlaps = orderWrites.size > 0 || writingDone > 0;
+  if (overlaps) markOverlappingOrders();
+  const write = { batch, committedAt: 0, unordered: unconfirmed || writingDone > 0 };
+  orderWrites.add(write);
+  const epoch = connectionEpoch();
+  let replacingRecovery = false;
+  let response;
   try {
-    const r = await fetch('/api/focus/order', {
+    response = await fetch('/api/focus/order', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids }),
     });
-    if (!r.ok) throw new Error(String(r.status));
-    tasks = (await r.json()).tasks;
-    render();
+    if (!response.ok) throw new Error(String(response.status));
+    const cutoff = connectionEpoch();
+    write.committedAt = ++listRequest;
+    committedOrder = write;
+    reconcileOrder ||= overlaps || write.unordered || recoveringOrder !== null;
+    recoveringOrder = null;
+    const body = response.json().then(view => {
+      setOnline(epoch, cutoff);
+      return view;
+    });
+    if (write.unordered) {
+      void body.catch(() => {});
+      return;
+    }
+    replacingRecovery = reconcileOrder || reconciliationRequest !== 0;
+    if (replacingRecovery) refreshAfterOverlappingWrites();
+    const view = await body;
+    if (orderWrites.has(write)) showList(view, write.committedAt, { batch });
   } catch {
-    await load();
-    showMessage("Couldn't save the new order. Try again.");
+    if (write.committedAt) return;
+    orderWrites.delete(write);
+    const status = response?.status;
+    const rejected = status >= 400 && status < 500 && status !== 408 && status !== 429;
+    if (reconcileOrder || reconciliationRequest || overlaps || write.unordered)
+      reconcileOrder ||= !reconciliationRequest || !rejected;
+    else await load();
+    showOrderRejection(batch);
+    refreshAfterOverlappingWrites();
+  } finally {
+    if (orderWrites.delete(write)) {
+      if (!write.unordered && write.committedAt === listCutoff()) {
+        if (replacingRecovery && !reconcileOrder && !reconciliationRequest && !recoveringOrder)
+          showOrderRefreshFailure();
+        else recoveringOrder = write;
+      }
+      refreshAfterOverlappingWrites();
+    }
   }
 }
 
-// Dragging, with pointer events so a finger works as well as a mouse. The row
-// follows the pointer; the movable row beneath it shows where it will land; near
-// the top or bottom of the window the page scrolls.
-const EDGE = 64;
-let drag = null; // { li, id, x, y, startY, target, raf }
-
-function clearMarks() {
-  for (const n of listEl.querySelectorAll('.drop-before, .drop-after')) n.classList.remove('drop-before', 'drop-after');
-}
-
-function trackDrag() {
-  const { li, x, y } = drag;
-  li.style.transform = `translateY(${y + scrollY - drag.startY}px)`;
-  // the dragged row ignores the pointer (focus.css .dragging), so this finds the row beneath it
-  const over = document.elementFromPoint(x, y)?.closest('.row.movable');
-  clearMarks();
-  drag.target = null;
-  if (!over || over === li || !listEl.contains(over)) return;
-  const box = over.getBoundingClientRect();
-  drag.target = { li: over, after: y > box.top + box.height / 2 };
-  over.classList.add(drag.target.after ? 'drop-after' : 'drop-before');
-}
-
-function scrollFrame() {
-  if (!drag) return;
-  const { y } = drag;
-  const step = y < EDGE ? -(EDGE - y) / 4 : y > innerHeight - EDGE ? (y - innerHeight + EDGE) / 4 : 0;
-  if (step) {
-    scrollBy(0, Math.round(step));
-    trackDrag();
-  }
-  drag.raf = requestAnimationFrame(scrollFrame);
-}
-
-function endDrag(drop) {
-  if (!drag) return;
-  const { li, id, target, raf } = drag;
-  cancelAnimationFrame(raf);
-  drag = null;
-  li.classList.remove('dragging');
-  li.style.transform = '';
-  clearMarks();
-  if (!drop || !target) return;
-  const ids = placementAfterDrop(tasks, id, target.li.dataset.id, target.after);
-  if (ids) saveOrder(ids);
-}
-
-listEl.addEventListener('pointerdown', e => {
-  const grip = e.target.closest('.grip');
-  const li = grip?.closest('.row.movable');
-  if (!li || e.button !== 0 || drag) return;
-  e.preventDefault();
-  grip.setPointerCapture(e.pointerId);
-  li.classList.add('dragging');
-  drag = { li, id: li.dataset.id, x: e.clientX, y: e.clientY, startY: e.clientY + scrollY, target: null };
-  drag.raf = requestAnimationFrame(scrollFrame);
-});
-listEl.addEventListener('pointermove', e => {
-  if (!drag) return;
-  drag.x = e.clientX;
-  drag.y = e.clientY;
-  trackDrag();
-});
-listEl.addEventListener('pointerup', () => endDrag(true));
-listEl.addEventListener('pointercancel', () => endDrag(false));
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') endDrag(false);
+const { isDragging, cancelDrag } = attachFocusDrag(listEl, {
+  onDrop(id, targetId, after) {
+    const ids = placementAfterDrop(tasks, id, targetId, after);
+    if (ids) saveOrder(ids);
+  },
+  onEnd: refreshAfterOverlappingWrites,
 });
 
-listEl.addEventListener('keydown', async e => {
+listEl.addEventListener('keydown', e => {
   const li = e.target.closest('.row.movable');
   if (!li || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
   e.preventDefault();
@@ -334,19 +432,17 @@ listEl.addEventListener('keydown', async e => {
   const target = movable[e.key === 'ArrowUp' ? i - 1 : i + 1];
   if (!target) return;
   const ids = placementAfterDrop(tasks, li.dataset.id, target.id, e.key === 'ArrowDown');
-  if (!ids) return;
-  await saveOrder(ids);
-  listEl.querySelector(`.row[data-id="${CSS.escape(li.dataset.id)}"]`)?.focus();
+  if (ids) saveOrder(ids);
 });
 
 resetBtn.addEventListener('click', () => saveOrder([]));
 
 // ---- Controls and refetching ---------------------------------------------------
 
-$('#refresh').addEventListener('click', load);
+$('#refresh').addEventListener('click', () => load({ refresh: true }));
 window.addEventListener('hashchange', render);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') load();
+  if (document.visibilityState === 'visible') load({ refresh: true });
 });
 
 load();

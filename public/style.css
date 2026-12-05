@@ -1,4 +1,6 @@
 :root {
+  --offline-bg: #fff0c9;
+  --offline-ink: #543600;
   --canvas-bg: #efeff1;
   --rail-bg: #ffffff;
   --rail-border: #e9e9ec;
@@ -45,6 +47,8 @@
 /* Dark mode follows the system (decision D8): only the tokens change. */
 @media (prefers-color-scheme: dark) {
   :root {
+    --offline-bg: #483718;
+    --offline-ink: #ffe2a6;
     --canvas-bg: #17181b;
     --rail-bg: #212226;
     --rail-border: #33353b;

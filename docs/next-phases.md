@@ -81,8 +81,7 @@ with every add-on off. A box is ticked when its acceptance test lands.
     shows a hint. "N in queue" in the controls.
   - **List**: every ranked task, scrollable, drag to reorder; overdue and due
     today marked. **Reset** clears placements.
-  - Mode switch and refresh appear only on hover. Refetch on
-    `visibilitychange` and refresh; no timers.
+  - See [Focus controls and refresh behavior](self-hosting.md#the-focus-page-on-a-second-screen).
   - Mac setup in the docs: app-mode browser window, open at login, display
     sleep left on overnight.
 - [x] **M2.3 Ranking service** (add-on). Nightly at 03:00: reads open tasks,

@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Focus</title>
     <meta name="theme-color" content="#ECEEF1" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#151922" media="(prefers-color-scheme: dark)" />
@@ -16,10 +16,12 @@
     <link rel="stylesheet" href="/focus.css" />
   </head>
   <body data-mode="three">
-    <nav class="controls" aria-label="Focus page">
-      <span id="queue" class="queue" hidden></span>
-      <a href="#" data-mode-link="three">Three</a>
-      <a href="#list" data-mode-link="list">List</a>
+    <header class="focus-header">
+      <nav class="controls" aria-label="Focus page">
+        <span id="queue" class="queue" hidden></span>
+        <a href="#" data-mode-link="three">Three</a>
+        <a href="#list" data-mode-link="list">List</a>
+      </nav>
       <button id="refresh" type="button" aria-label="Refresh">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
           <path
@@ -32,7 +34,7 @@
           />
         </svg>
       </button>
-    </nav>
+    </header>
     <main>
       <ol id="three" class="three" aria-label="Focus three" aria-live="polite"></ol>
       <ol id="list" class="list" aria-label="Every ranked task" hidden></ol>

@@ -1,7 +1,7 @@
 'use strict';
 
 import { state, elMap } from './state.js';
-import { api, retryDelay } from './api.js';
+import { api } from './api.js';
 import { adoptTaskMetadata, createSaveQueue } from './savequeue.js';
 import { toast, hexColor } from './util.js';
 import { render, renderCrumbs, refreshItem } from './cards.js';
@@ -128,7 +128,6 @@ const items = new Map(); // id -> the card object last edited, for retries and r
 const saves = createSaveQueue({
   send: api.patch,
   delay: 400,
-  retryDelay,
   current: (id, key) => items.get(id)?.data[key],
   onSaved(id, saved, patch) {
     const it = items.get(id);

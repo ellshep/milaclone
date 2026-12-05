@@ -124,10 +124,7 @@ phone.
 [Tailscale](https://tailscale.com) tailnet. The Docker setup does this for you,
 or run `sudo tailscale serve --bg 4321` next to `npm start`. Then open
 `https://<machine>.<your-tailnet>.ts.net` on the phone and add it to the home
-screen as above. Over HTTPS the app also keeps a copy of what it last loaded,
-so it still opens if the connection drops. You need a connection to make
-edits. The
-details are in [docs/self-hosting.md](docs/self-hosting.md#access-over-tailscale).
+screen as above. See the [Tailscale setup guide](docs/self-hosting.md#access-over-tailscale).
 
 > [!NOTE]
 > Milaclone has no login. Anyone who can reach the address can read and edit
@@ -137,6 +134,13 @@ details are in [docs/self-hosting.md](docs/self-hosting.md#access-over-tailscale
 >
 > The one exception is the [task API](docs/task-api.md) (`/api/tasks`), which
 > needs a bearer token because it is built for other programs to call.
+
+## When the connection drops
+
+After an online visit over HTTPS, the app can open offline and show
+previously loaded boards and Quick notes lists. Boards, Quick notes and Focus
+show an **Offline** banner until Milaclone reaches the server again. Keep the
+tab open so queued edits on boards and in Quick notes can retry.
 
 ## Add tasks from outside the app
 

@@ -219,7 +219,7 @@ test.describe('Quick notes', () => {
     await dropFirstSave(page, id);
 
     await taskRow(page, 'Floss').locator('.qn-box').click();
-    await expect(page.locator('#toast')).toContainText('check your connection');
+    await expect(page.locator('#offline-banner')).toBeVisible();
     await expect.poll(async () => (await serverTasks(page, id))[0].status, { timeout: 10000 }).toBe('done');
   });
 
@@ -296,7 +296,7 @@ test.describe('Quick notes', () => {
     await page.click('#qnListMenu');
     await page.locator('.qn-sheet-row', { hasText: 'Delete list' }).click();
 
-    await expect(page.locator('#toast')).toContainText('check your connection'); // the failed save's own toast (#160)
+    await expect(page.locator('#offline-banner')).toBeVisible(); // failed saves use the banner (#243)
     await expect(page.locator('#qnListTitle')).toHaveText(title);
     expect(deletes).toEqual([]);
     expect(await serverTasks(page, id)).toHaveLength(1);
@@ -314,26 +314,57 @@ test.describe('Quick notes, with a fake clock', () => {
   const taskRow = (page, text) => page.locator('.qn-task', { hasText: text });
 
   test('retries stop after six tries and the edit goes out when the connection is back', async ({ page }) => {
-    await page.clock.install();
+    const clockStart = Date.now();
+    await page.clock.install({ time: clockStart });
     await page.goto('/');
     const title = uniq('Offline');
     const id = await createTodo(page, null, title, [{ id: 'a', text: 'Pay rent', status: 'open' }]);
     await openList(page, title);
     const net = await dropAllSaves(page, id);
 
-    await taskRow(page, 'Pay rent').locator('.qn-box').click();
-    // twenty minutes of fake time, in steps so each failure can schedule the next try
-    for (let i = 0; i < 20; i++) {
-      await page.clock.runFor(61000);
-      await page.waitForTimeout(50);
+    // Observe each network failure after the save queue has had a turn to requeue it.
+    const saves = await page.evaluateHandle(path => {
+      const fetch = window.fetch.bind(window);
+      const saves = { started: 0 };
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => console.info('Quick notes save failed');
+      window.fetch = async (url, init) => {
+        const tracked = url === path && init?.method === 'PATCH';
+        if (tracked) saves.started++;
+        try {
+          return await fetch(url, init);
+        } catch (error) {
+          if (tracked) channel.port2.postMessage(null);
+          throw error;
+        }
+      };
+      return saves;
+    }, '/api/item/' + id);
+    await page.clock.pauseAt(clockStart + 60000);
+    await taskRow(page, 'Pay rent')
+      .locator('.qn-box')
+      .evaluate(button => button.click());
+    // Jump past each backoff without rendering a minute's worth of animation frames.
+    for (let attempt = 1; attempt <= 7; attempt++) {
+      const settled = page.waitForEvent('console', {
+        predicate: message => message.text() === 'Quick notes save failed',
+      });
+      await page.clock.fastForward(61000);
+      await settled;
+      expect(net.attempts).toBe(attempt);
     }
-    expect(net.attempts).toBe(7); // the first save plus six retries
-    await expect(page.locator('#toast')).toContainText("Still can't save");
+    await page.clock.fastForward(61000);
+    expect(await saves.evaluate(saves => saves.started)).toBe(7); // the first save plus six retries
+    await expect(page.locator('#offline-banner')).toBeVisible();
 
     net.down = false;
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/item/' + id) && r.request().method() === 'PATCH');
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await expect.poll(async () => (await serverTasks(page, id))[0].status).toBe('done');
+    expect((await saved).ok()).toBe(true);
+    expect((await serverTasks(page, id))[0].status).toBe('done');
     expect(net.attempts).toBe(8);
+    await expect(page.locator('#offline-banner')).toBeHidden();
+    await expect(page.locator('#toast')).not.toContainText("Still can't save");
   });
 });
 
@@ -396,7 +427,7 @@ test('returning to the tab after a failed save keeps the edit on screen', async 
   page.on('request', r => r.url().includes('/api/canvas/') && r.method() === 'GET' && reloads++);
 
   await box.check();
-  await expect(page.locator('#toast')).toContainText('check your connection');
+  await expect(page.locator('#offline-banner')).toBeVisible();
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); // the tab is shown again
   await expect.poll(() => net.attempts).toBeGreaterThanOrEqual(2); // it tried again…
   await page.waitForTimeout(300);
@@ -413,6 +444,6 @@ test('a canvas save that fails is retried and lands', async ({ page }) => {
   await dropFirstSave(page, id);
 
   await todo.locator('.task input[type="checkbox"]').first().check();
-  await expect(page.locator('#toast')).toContainText('check your connection');
+  await expect(page.locator('#offline-banner')).toBeVisible();
   await expect.poll(async () => (await serverTasks(page, id))[0].status, { timeout: 10000 }).toBe('done');
 });

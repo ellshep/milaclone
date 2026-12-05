@@ -1,12 +1,13 @@
 'use strict';
 
 import { state } from './state.js';
-import { api, retryDelay } from './api.js';
+import { api } from './api.js';
 import { adoptTaskMetadata, createSaveQueue } from './savequeue.js';
 import { autoGrow, colorVar, lucideEl, refreshIcons, toast, rid, daysUntil, dueInfo } from './util.js';
 import { screenToWorld } from './viewport.js';
 import { createAt, defaultsFor } from './create.js';
 import { openCanvas } from './nav.js';
+import { acceptCachedRead } from './connection.js';
 
 /* =========================================================================
    Quick notes — the mobile task workspace layered over the canvas.
@@ -125,11 +126,20 @@ function normTask(t) {
   };
 }
 
+let loadSeq = 0;
+let appliedLoadSeq = 0;
 async function load() {
-  const r = await api.todos();
+  const seq = ++loadSeq;
+  const r = await api.todos().catch(() => null);
+  if (seq < appliedLoadSeq || saves.pending()) return; // a local edit is still in flight — keep ours
+  if (!r) {
+    if (!qn.loaded && seq === loadSeq) toast('Could not load your lists');
+    return;
+  }
+  appliedLoadSeq = seq;
+  acceptCachedRead(r);
   qn.rootCanvasId = r.rootCanvasId;
-  if (saves.pending()) return; // a local edit is still in flight — keep ours
-  qn.lists = (r.lists || []).map(l => ({
+  qn.lists = r.lists.map(l => ({
     id: l.id,
     canvasId: l.canvasId,
     canvasTitle: l.canvasTitle,
@@ -139,7 +149,7 @@ async function load() {
     tasks: (l.tasks || []).map(normTask),
     createdAt: l.createdAt,
   }));
-  for (const l of r.lists || []) saves.track(l.id, l.tasks);
+  for (const l of r.lists) saves.track(l.id, l.tasks);
   qn.loaded = true;
   updateBadge();
   render();
@@ -151,7 +161,6 @@ async function load() {
 const saves = createSaveQueue({
   send: api.patch,
   delay: 200,
-  retryDelay,
   current: (id, key) => listById(id)?.[key],
   // The server merges task edits with changes made elsewhere (the canvas card,
   // another device); show its result if it differs. Only after a to-do save,
@@ -176,7 +185,7 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'hidden') saves.flush(undefined, { keepalive: true });
   else if (qn.loaded) {
     await saves.flush();
-    load().catch(() => {});
+    void load();
   }
 });
 window.addEventListener('pagehide', () => saves.flush(undefined, { keepalive: true }));
@@ -257,29 +266,19 @@ function syncPhoneBtn() {
   btn.setAttribute('aria-expanded', qn.open && qn.desk ? 'true' : 'false');
 }
 
-function updateBadge() {
+function updateBadge(n = qn.lists.length) {
   const badge = el('phoneNotesBadge');
   if (!badge) return;
-  const n = qn.lists.length;
   badge.textContent = String(n);
   badge.hidden = n === 0;
 }
 
 async function refreshBadge() {
-  if (qn.loaded) {
-    updateBadge();
-    return;
-  }
-  try {
-    const r = await api.todos();
-    const badge = el('phoneNotesBadge');
-    if (!badge) return;
-    const n = (r.lists || []).length;
-    badge.textContent = String(n);
-    badge.hidden = n === 0;
-  } catch {
-    /* badge is decorative */
-  }
+  if (qn.loaded) return updateBadge();
+  const r = await api.todos().catch(() => null);
+  if (!r || qn.loaded || !el('phoneNotesBadge')) return;
+  acceptCachedRead(r);
+  updateBadge(r.lists.length);
 }
 
 export function openQuickNotes(opts) {
@@ -295,9 +294,7 @@ export function openQuickNotes(opts) {
   if (qn.desk) placeDeskPanel();
   syncPhoneBtn();
   render(); // paint the cached lists…
-  load().catch(() => {
-    if (!qn.loaded) toast('Could not load your lists');
-  }); // …then refresh
+  void load(); // …then refresh
 }
 
 function closeQuickNotes() {

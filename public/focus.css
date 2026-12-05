@@ -2,6 +2,8 @@
    Quick notes' --qn-* in style.css; there is no in-app theme switch (D8). */
 
 :root {
+  --offline-bg: #fff0c9;
+  --offline-ink: #543600;
   --fx-bg: #eceef1;
   --fx-ink: #1c2230;
   --fx-muted: #687086;
@@ -16,6 +18,8 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --offline-bg: #483718;
+    --offline-ink: #ffe2a6;
     --fx-bg: #151922;
     --fx-ink: #e6e8ed;
     --fx-muted: #8990a0;
@@ -64,8 +68,15 @@ button {
 main {
   min-height: 100vh;
   padding: clamp(40px, 9vh, 112px) clamp(16px, 9vw, 168px);
+  padding-top: max(clamp(40px, 9vh, 112px), calc(76px + env(safe-area-inset-top)));
   display: flex;
   flex-direction: column;
+}
+
+@media (max-width: 480px) {
+  main {
+    padding-top: max(clamp(40px, 9vh, 112px), calc(108px + env(safe-area-inset-top)));
+  }
 }
 
 body[data-mode='three'] main {
@@ -78,22 +89,23 @@ ol {
   padding: 0;
 }
 
-/* ---- Controls: only while the pointer is over the page ---- */
-
+.focus-header,
 .controls {
-  position: fixed;
-  top: 18px;
-  right: 22px;
   display: flex;
   align-items: center;
   gap: 18px;
-  opacity: 0;
-  transition: opacity 0.2s;
   font-size: 0.95rem;
 }
 
-body:hover .controls,
-.controls:focus-within {
+.controls,
+#refresh {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
+body:hover :is(.controls, #refresh),
+.focus-header:focus-within :is(.controls, #refresh),
+[data-focus-load-failed] #refresh {
   opacity: 1;
 }
 

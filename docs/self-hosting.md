@@ -289,10 +289,12 @@ A check that finds nothing new sends nothing.
 
 ## The focus page on a second screen
 
-`/focus` is a full-screen page with your top three tasks (and, from its hover
-controls, the whole ranked list), made to sit on a screen next to your laptop
-all day. It never polls: it refetches when the window becomes visible again,
-or when you hover and press refresh.
+`/focus` is a full-screen page with your top three tasks, made to sit on a
+screen next to your laptop all day. Hover over the page or focus a control
+with the keyboard to reveal **List** and **Refresh**. The page fetches tasks
+when it becomes visible again or when you select **Refresh**. Focus keeps the
+tasks already on screen if a refresh fails. **Refresh** stays visible while
+the app is offline or a refresh needs retrying.
 
 On a Mac:
 

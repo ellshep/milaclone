@@ -1,6 +1,7 @@
 'use strict';
 
 import { toast } from './util.js';
+import { connectionEpoch, readJSON, setOffline, setOnline } from './connection.js';
 
 const json = (method, body) => ({
   method,
@@ -11,39 +12,31 @@ const json = (method, body) => ({
 // Writes must never fail silently: a failed save says so instead of pretending
 // the edit landed. Resolves to the server's item; null when it may work if
 // retried (offline, timeout, rate limit, server error); false when the server
-// rejected it (any other 4xx, e.g. the card was deleted elsewhere). The
-// connection toast shows once per outage, not once per retry.
+// rejected it (any other 4xx, e.g. the card was deleted elsewhere).
 const RETRYABLE = new Set([408, 429]);
-let failing = false;
-async function write(url, init) {
+async function write(url, init, { queued = false } = {}) {
+  const epoch = connectionEpoch();
   try {
     const r = await fetch(url, init);
     if (r.ok) {
-      failing = false;
-      return await r.json();
+      const cutoff = connectionEpoch();
+      const result = await r.json();
+      setOnline(epoch, cutoff);
+      return result;
     }
     if (r.status < 500 && !RETRYABLE.has(r.status)) {
       toast('Could not save — the server rejected the change');
       return false;
     }
   } catch {
-    /* offline or aborted: reported below */
+    /* unreachable or invalid response: reported below */
   }
-  if (!failing) toast('Could not save — check your connection');
-  failing = true;
+  setOffline(epoch);
+  if (!queued) toast('Could not confirm the change was saved');
   return null;
 }
 
-// Automatic retries for a failed save (n = how many times it has failed): 2 s,
-// doubling up to 60 s, six tries, about two minutes. After that it stops: the
-// edit stays queued and goes out with the next edit, when the browser comes
-// back online, or when the tab is shown again. Returns the delay, or null.
-const MAX_RETRIES = 6;
-export function retryDelay(n) {
-  if (n <= MAX_RETRIES) return Math.min(60000, 1000 * 2 ** n);
-  if (n === MAX_RETRIES + 1) toast("Still can't save — your change will go out when the connection is back");
-  return null;
-}
+export const retryDelay = n => (n <= 6 ? Math.min(60000, 1000 * 2 ** n) : null);
 
 // Browsers refuse keepalive requests once the bodies in flight together pass
 // 64 KB (in bytes), so a save asks for keepalive only while it fits under that;
@@ -69,25 +62,26 @@ function normalizeReadTasks(data) {
 
 // Thin wrappers over the JSON endpoints exposed by the Node backend.
 export const api = {
-  async root() {
-    return (await fetch('/api/root')).json();
+  root() {
+    return readJSON('/api/root');
   },
-  async canvas(id) {
-    const view = await (await fetch('/api/canvas/' + id)).json();
+  async canvas(id, options) {
+    const view = await readJSON('/api/canvas/' + id, options);
     for (const item of view.items || []) if (item.type === 'todo') normalizeReadTasks(item.data);
     return view;
   },
   // Never throws: a failed search just shows no results.
   async search(q) {
     try {
-      return (await (await fetch('/api/search?q=' + encodeURIComponent(q))).json()).results || [];
+      return (await readJSON('/api/search?q=' + encodeURIComponent(q))).results || [];
     } catch {
       return [];
     }
   },
   async todos() {
-    const view = await (await fetch('/api/todos')).json();
-    for (const list of view.lists || []) normalizeReadTasks(list);
+    const view = await readJSON('/api/todos', { requireOk: true, deferCache: true });
+    if (!Array.isArray(view?.lists)) return null;
+    for (const list of view.lists) normalizeReadTasks(list);
     return view;
   },
   patchCanvas(id, body) {
@@ -97,13 +91,14 @@ export const api = {
     return write('/api/item', json('POST', body));
   },
   // `keepalive` lets a save started while the page is closing still reach the server.
-  patch(id, body, keepalive = false) {
+  patch(id, body, keepalive) {
+    const options = { queued: keepalive !== undefined };
     const init = json('PATCH', body);
     const size = keepalive ? utf8.encode(init.body).length : 0;
-    init.keepalive = keepalive && keepaliveBytes + size < KEEPALIVE_MAX;
-    if (!init.keepalive) return write('/api/item/' + id, init);
+    init.keepalive = !!keepalive && keepaliveBytes + size < KEEPALIVE_MAX;
+    if (!init.keepalive) return write('/api/item/' + id, init, options);
     keepaliveBytes += size;
-    return write('/api/item/' + id, init).finally(() => (keepaliveBytes -= size));
+    return write('/api/item/' + id, init, options).finally(() => (keepaliveBytes -= size));
   },
   patchMany(updates) {
     return write('/api/items', json('PATCH', { updates }));
@@ -128,8 +123,7 @@ export const api = {
   // null when the server can't be reached or errors.
   async trash() {
     try {
-      const r = await fetch('/api/trash');
-      return r.ok ? await r.json() : null;
+      return await readJSON('/api/trash', { requireOk: true, deferCache: true });
     } catch {
       return null;
     }
@@ -140,6 +134,11 @@ export const api = {
   async upload(file) {
     const fd = new FormData();
     fd.append('file', file);
-    return (await fetch('/api/upload', { method: 'POST', body: fd })).json();
+    const epoch = connectionEpoch();
+    const r = await fetch('/api/upload', { method: 'POST', body: fd });
+    const cutoff = connectionEpoch();
+    const result = await r.json();
+    if (r.ok) setOnline(epoch, cutoff);
+    return result;
   },
 };
