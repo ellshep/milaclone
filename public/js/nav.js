@@ -23,10 +23,10 @@ import { acceptCachedRead } from './connection.js';
 let navSeq = 0;
 let requestSeq = 0;
 let appliedSeq = 0;
+let displayedMissingSeq = 0;
 let navTarget = null;
 const pendingOpens = new Map();
 let missingOpen = null;
-let fallbackSource = null;
 
 function readSnapshot(id) {
   return api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
@@ -36,15 +36,21 @@ function isStaleSnapshot(id, seq) {
   return id === state.view.canvas?.id && seq < appliedSeq;
 }
 
+function recordMissingSnapshot(id, seq) {
+  if (id === state.view.canvas?.id && !isStaleSnapshot(id, seq))
+    displayedMissingSeq = Math.max(displayedMissingSeq, seq);
+}
+
 function isUsableSnapshot(id, seq, view) {
   const missing = eligibleMissingOpen(id);
-  const fallbackSeq = fallbackSource?.id === id && !isStaleSnapshot(id, fallbackSource.seq) ? fallbackSource.seq : 0;
-  return view?.canvas && !view.error && !view.errorStatus && seq > Math.max(missing?.seq ?? 0, fallbackSeq);
+  const displayCutoff = id === state.view.canvas?.id ? displayedMissingSeq : 0;
+  return view?.canvas && !view.error && !view.errorStatus && seq > Math.max(missing?.seq ?? 0, displayCutoff);
 }
 
 function applySnapshot(id, seq, view) {
   if (isStaleSnapshot(id, seq)) return false;
   appliedSeq = seq;
+  displayedMissingSeq = 0;
   state.view = view;
   acceptCachedRead(view);
   return true;
@@ -83,8 +89,9 @@ export async function openCanvas(id, { replace = false } = {}) {
   // queued): that navigation wins, so don't overwrite its hash with ours.
   const matchesHash = matchesOpenHash(id, hashAtStart);
   const usable = matchesHash && isUsableSnapshot(id, seq, view);
-  if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq)) {
-    missingOpen = { seq, hash: hashAtStart, view };
+  if (matchesHash && view?.errorStatus === 404) {
+    recordMissingSnapshot(id, seq);
+    if (!missingOpen || seq > missingOpen.seq) missingOpen = { seq, hash: hashAtStart, view };
   }
   if (
     missingOpen &&
@@ -93,15 +100,7 @@ export async function openCanvas(id, { replace = false } = {}) {
     const missing = eligibleMissingOpen(id);
     missingOpen = null;
     if (!usable && missing) {
-      if (id !== state.rootCanvasId) {
-        const source = { id, seq: missing.seq };
-        if (state.view.canvas?.id === id) fallbackSource = source;
-        try {
-          return await openCanvas(state.rootCanvasId, { replace: true });
-        } finally {
-          if (fallbackSource === source) fallbackSource = null;
-        }
-      }
+      if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
       navSeq = requestSeq;
       pendingOpens.clear();
       if (!state.view.canvas) state.view = missing.view;
@@ -135,6 +134,7 @@ export async function reloadView() {
   const seq = ++requestSeq;
   const view = await readSnapshot(id);
   if (hash !== location.hash || state.view.canvas?.id !== id) return;
+  if (view?.errorStatus === 404) return recordMissingSnapshot(id, seq);
   if (!isUsableSnapshot(id, seq, view) || !applySnapshot(id, seq, view)) return;
   render();
   updateSelectionChrome();

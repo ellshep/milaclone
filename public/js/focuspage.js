@@ -41,7 +41,7 @@ const queueEl = $('#queue');
 
 let tasks = [];
 let tasksTruncated = false;
-let loadFailed = null;
+let failedLoad = null;
 let orderRefreshFailed = false;
 let listRequest = 0;
 let lastListSuccess = 0;
@@ -81,12 +81,12 @@ function el(tag, cls, text) {
 
 function renderMessage() {
   let text = tasks.length ? '' : 'Nothing to do. New tasks from the board show up here.';
-  if (loadFailed) text = "Can't reach the board. Use refresh to try again.";
+  if (failedLoad) text = "Can't reach the board. Use refresh to try again.";
   if (orderRefreshFailed) text = "Couldn't refresh the saved order. Use Refresh to try again.";
-  if (rejectedOrder.batch >= 0) text = loadFailed || orderRefreshFailed ? `${ORDER_REJECTED} ${text}` : ORDER_REJECTED;
+  if (rejectedOrder.batch >= 0) text = failedLoad || orderRefreshFailed ? `${ORDER_REJECTED} ${text}` : ORDER_REJECTED;
   emptyEl.textContent = text;
   emptyEl.hidden = !text;
-  document.body.toggleAttribute('data-focus-load-failed', loadFailed || orderRefreshFailed);
+  document.body.toggleAttribute('data-focus-load-failed', failedLoad || orderRefreshFailed);
 }
 
 function showOrderRejection(batch) {
@@ -138,7 +138,7 @@ function showList(view, request, { batch, reconciling = false }) {
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
   if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
   if (orderCovered(committedOrder)) orderRefreshFailed = false;
-  if (typeof loadFailed !== 'number' || request > loadFailed) loadFailed = false;
+  if (request > (failedLoad ?? 0)) failedLoad = 0;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // Genuine rejections still outlive reads started before the feedback.
   if (batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) {
@@ -168,8 +168,8 @@ async function load({ reconciling = false, manual = false } = {}) {
       recoveringOrder = null;
       return;
     }
-    if (!manual && loadFailed === false && (preserveList || writingDone)) return;
-    loadFailed = manual ? Math.max(request, Number(loadFailed)) : loadFailed || true;
+    if (!manual && failedLoad === 0 && (preserveList || writingDone)) return;
+    failedLoad = Math.max(request, failedLoad ?? 0);
     return tasks.length ? renderMessage() : render();
   }
 }

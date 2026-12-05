@@ -16,6 +16,39 @@ const {
 
 const laundry = { id: 'wash-laundry', text: 'Wash laundry', listId: milk.listId, listTitle: 'Home', tier: 'queue' };
 
+test('Focus keeps a newer visibility retry when an older snapshot applies', async ({ page }) => {
+  let tasks = [rent];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus');
+  const titles = page.locator('#three .title');
+  const banner = page.locator('#offline-banner');
+  const retry = page.getByText("Can't reach the board. Use refresh to try again.");
+  await expect(titles).toHaveText([rent.text]);
+  const [older] = await holdResponseBodies(page, '/api/focus?limit=all');
+  const returnToFocus = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  tasks = [books, rent];
+  await returnToFocus();
+  await older.reading;
+  await page.route(focusRead, route => route.fulfill(unavailable), { times: 1 });
+  await returnToFocus();
+  await expect(banner).toBeVisible();
+  await expect(retry).toBeVisible();
+
+  older.release();
+  await older.settled;
+  await expect(titles).toHaveText([books.text, rent.text]);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(banner).toBeHidden();
+  await expect(retry).toBeVisible();
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  await page.mouse.move(-10, -10);
+  await expect(refresh).toHaveCSS('opacity', '1');
+  tasks = [milk];
+  await refresh.click();
+  await expect(titles).toHaveText([milk.text]);
+  await expect(retry).toBeHidden();
+});
+
 test('Focus keeps a failed Refresh visible below the order rejection after recovery', async ({ page }) => {
   const tasks = [{ ...books, tier: 'placed' }, rent];
   await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
