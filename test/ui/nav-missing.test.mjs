@@ -1,13 +1,18 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { state } from '../../public/js/state.js';
 import { HOME, RECIPES, canvasResponse, crumbs } from './nav-fixtures.mjs';
 
 const fetch = vi.fn(url => canvasResponse(url, {}));
 vi.stubGlobal('fetch', fetch);
-const { openCanvas, reloadView } = await import('../../public/js/nav.js');
+const { openCanvas, reloadView, initNav } = await import('../../public/js/nav.js');
 const { api } = await import('../../public/js/api.js');
 const { isOffline, setOnline } = await import('../../public/js/connection.js');
 const unavailable = () => Response.json({ error: 'Unavailable' }, { status: 503 });
+const recipesNamed = title => ({
+  ...RECIPES,
+  canvas: { ...RECIPES.canvas, title },
+  breadcrumb: [HOME.breadcrumb[0], { id: RECIPES.canvas.id, title }],
+});
 
 beforeEach(() => {
   fetch.mockClear();
@@ -47,25 +52,60 @@ it.each(['failed Home fallback', 'superseded Home fallback', 'background 404'])(
 
     fetch.mockResolvedValueOnce(Response.json({ results: [] }));
     await expect(api.search('recipes')).resolves.toEqual([]);
-    const stale = {
-      ...RECIPES,
-      canvas: { ...RECIPES.canvas, title: 'Cached recipes' },
-      breadcrumb: [HOME.breadcrumb[0], { id, title: 'Cached recipes' }],
-    };
-    cached.resolve(Response.json(stale, { headers: { 'X-Mila-Cache': 'hit' } }));
+    cached.resolve(Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } }));
     await older;
     expect(state.view.canvas.title).toBe('Recipes');
     expect(crumbs()).toEqual(['Home', 'Recipes']);
     expect(location.hash).toBe('#' + id);
     expect(isOffline()).toBe(false);
 
-    const restored = {
-      ...RECIPES,
-      canvas: { ...RECIPES.canvas, title: 'Restored recipes' },
-      breadcrumb: [HOME.breadcrumb[0], { id, title: 'Restored recipes' }],
-    };
-    fetch.mockResolvedValueOnce(Response.json(restored));
+    fetch.mockResolvedValueOnce(Response.json(recipesNamed('Restored recipes')));
     await reloadView();
     expect(state.view.canvas.title).toBe('Restored recipes');
   }
 );
+
+describe('board history during a pending navigation', () => {
+  beforeAll(initNav);
+
+  it.each(['reload', 'reopen'])('keeps a %s 404 for the board that remains on screen', async source => {
+    const { id } = RECIPES.canvas;
+    await openCanvas(id, { replace: true });
+    history.pushState({ i: 1 }, '', '#' + HOME.canvas.id);
+    history.back();
+    await vi.waitFor(() => expect(location.hash).toBe('#' + id));
+
+    const cached = Promise.withResolvers();
+    fetch.mockReturnValueOnce(cached.promise);
+    const older = reloadView();
+    const missing = Promise.withResolvers();
+    fetch.mockReturnValueOnce(missing.promise);
+    const newer = source === 'reload' ? reloadView() : openCanvas(id);
+
+    const home = Promise.withResolvers();
+    fetch.mockReturnValueOnce(home.promise);
+    history.forward();
+    await vi.waitFor(() => expect(fetch).toHaveBeenLastCalledWith('/api/canvas/' + HOME.canvas.id));
+    missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+    await newer;
+    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(location.hash).toBe('#' + HOME.canvas.id);
+    expect(state.view.canvas.title).toBe('Recipes');
+
+    const returned = Promise.withResolvers();
+    fetch.mockReturnValueOnce(returned.promise);
+    history.back();
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
+    expect(fetch).toHaveBeenLastCalledWith('/api/canvas/' + id);
+    cached.resolve(Response.json(recipesNamed('Cached recipes'), { headers: { 'X-Mila-Cache': 'hit' } }));
+    await older;
+    expect(state.view.canvas.title).toBe('Recipes');
+    expect(location.hash).toBe('#' + id);
+    expect(isOffline()).toBe(false);
+
+    home.resolve(Response.json(HOME));
+    returned.resolve(Response.json(recipesNamed('Restored recipes')));
+    await vi.waitFor(() => expect(crumbs()).toEqual(['Home', 'Restored recipes']));
+    expect(location.hash).toBe('#' + id);
+  });
+});

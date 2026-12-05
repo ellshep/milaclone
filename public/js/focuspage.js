@@ -141,13 +141,11 @@ function showList(view, request, { batch, reconciling = false }) {
   if (request > (failedLoad ?? 0)) failedLoad = 0;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // Genuine rejections still outlive reads started before the feedback.
-  if (batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) {
-    rejectedOrder.batch = -1;
-  }
+  if (batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) rejectedOrder.batch = -1;
   render();
 }
 
-async function load({ reconciling = false, manual = false } = {}) {
+async function load({ reconciling = false, manual = false, visibility = false } = {}) {
   if (holds.size() || saving.size) return;
   const request = ++listRequest;
   // A read can supersede the body of an order already confirmed at its headers.
@@ -157,7 +155,9 @@ async function load({ reconciling = false, manual = false } = {}) {
   try {
     showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
   } catch {
-    const cutoff = manual ? appliedListRequest : lastListSuccess;
+    const visibilityRetry =
+      visibility && !preserveList && !reconcileOrder && !reconciliationRequest && request >= committedOrder.committedAt;
+    const cutoff = manual || visibilityRetry ? appliedListRequest : lastListSuccess;
     if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
     const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < lastListSuccess);
     if (request >= lastListSuccess && committedOrder.committedAt > appliedListRequest) {
@@ -168,7 +168,7 @@ async function load({ reconciling = false, manual = false } = {}) {
       recoveringOrder = null;
       return;
     }
-    if (!manual && failedLoad === 0 && (preserveList || writingDone)) return;
+    if (!manual && !visibilityRetry && failedLoad === 0 && (preserveList || writingDone)) return;
     failedLoad = Math.max(request, failedLoad ?? 0);
     return tasks.length ? renderMessage() : render();
   }
@@ -450,7 +450,7 @@ resetBtn.addEventListener('click', () => saveOrder([]));
 $('#refresh').addEventListener('click', () => load({ manual: true }));
 window.addEventListener('hashchange', render);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') load();
+  if (document.visibilityState === 'visible') load({ visibility: true });
 });
 
 load();

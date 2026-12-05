@@ -28,17 +28,15 @@ let navTarget = null;
 const pendingOpens = new Map();
 let missingOpen = null;
 
-function readSnapshot(id) {
-  return api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
+async function readSnapshot(id, seq) {
+  const view = await api.canvas(id, { deferCache: true, includeErrorStatus: true }).catch(() => null);
+  if (view?.errorStatus === 404 && id === state.view.canvas?.id && !isStaleSnapshot(id, seq))
+    displayedMissingSeq = Math.max(displayedMissingSeq, seq);
+  return view;
 }
 
 function isStaleSnapshot(id, seq) {
   return id === state.view.canvas?.id && seq < appliedSeq;
-}
-
-function recordMissingSnapshot(id, seq) {
-  if (id === state.view.canvas?.id && !isStaleSnapshot(id, seq))
-    displayedMissingSeq = Math.max(displayedMissingSeq, seq);
 }
 
 function isUsableSnapshot(id, seq, view) {
@@ -82,17 +80,15 @@ export async function openCanvas(id, { replace = false } = {}) {
   const nav = navSeq;
   const hashAtStart = location.hash;
   pendingOpens.set(seq, hashAtStart);
-  const view = await readSnapshot(id);
+  const view = await readSnapshot(id, seq);
   if (nav !== navSeq) return;
   pendingOpens.delete(seq);
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
   const matchesHash = matchesOpenHash(id, hashAtStart);
   const usable = matchesHash && isUsableSnapshot(id, seq, view);
-  if (matchesHash && view?.errorStatus === 404) {
-    recordMissingSnapshot(id, seq);
-    if (!missingOpen || seq > missingOpen.seq) missingOpen = { seq, hash: hashAtStart, view };
-  }
+  if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq))
+    missingOpen = { seq, hash: hashAtStart, view };
   if (
     missingOpen &&
     ![...pendingOpens].some(([openSeq, hash]) => openSeq > missingOpen.seq && matchesOpenHash(id, hash))
@@ -132,9 +128,8 @@ export async function reloadView() {
   const id = state.view.canvas.id;
   const hash = location.hash;
   const seq = ++requestSeq;
-  const view = await readSnapshot(id);
+  const view = await readSnapshot(id, seq);
   if (hash !== location.hash || state.view.canvas?.id !== id) return;
-  if (view?.errorStatus === 404) return recordMissingSnapshot(id, seq);
   if (!isUsableSnapshot(id, seq, view) || !applySnapshot(id, seq, view)) return;
   render();
   updateSelectionChrome();

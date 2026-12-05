@@ -149,9 +149,15 @@ test('Focus retains rows after a second commit in the same batch when reads fail
   }
 });
 
-for (const doneHeadersFirst of [false, true]) {
+for (const [trigger, doneHeadersFirst] of [
+  ['manual', false],
+  ['manual', true],
+  ['visibility', false],
+  ['visibility', true],
+]) {
+  const refreshKind = trigger === 'manual' ? 'refresh' : 'visibility refresh';
   const first = doneHeadersFirst ? 'Done headers first' : 'Refresh failure first';
-  test(`a failed Focus refresh preserves the remaining task (${first})`, async ({ page }) => {
+  test(`a failed Focus ${refreshKind} preserves the remaining task (${first})`, async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.route(focusRead, route => route.fulfill({ json: { tasks: [books, rent] } }));
     await page.goto('/focus');
@@ -166,7 +172,8 @@ for (const doneHeadersFirst of [false, true]) {
     await page.route(`**${donePath}`, route => finishing.resolve(route));
     const [doneBody] = await holdResponseBodies(page, donePath);
     const [outcome] = await watchFocusRead(page);
-    await refresh.click();
+    if (trigger === 'manual') await refresh.click();
+    else await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     const read = await refreshing.promise;
     await done.evaluate(button => button.click());
     const write = await finishing.promise;
