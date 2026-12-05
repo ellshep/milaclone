@@ -35,8 +35,9 @@ function isStaleSnapshot(id, seq) {
   return id === state.view.canvas?.id && seq < appliedSeq;
 }
 
-function isUsableSnapshot(view) {
-  return view?.canvas && !view.error && !view.errorStatus;
+function isUsableSnapshot(id, seq, view) {
+  const missing = eligibleMissingOpen(id);
+  return view?.canvas && !view.error && !view.errorStatus && (!missing || seq > missing.seq);
 }
 
 function applySnapshot(id, seq, view) {
@@ -49,6 +50,17 @@ function applySnapshot(id, seq, view) {
 
 function matchesOpenHash(id, hash) {
   return location.hash === hash || location.hash.slice(1) === id;
+}
+
+function eligibleMissingOpen(id) {
+  if (
+    id === navTarget &&
+    missingOpen &&
+    matchesOpenHash(id, missingOpen.hash) &&
+    !isStaleSnapshot(id, missingOpen.seq)
+  ) {
+    return missingOpen;
+  }
 }
 
 export async function openCanvas(id, { replace = false } = {}) {
@@ -68,7 +80,7 @@ export async function openCanvas(id, { replace = false } = {}) {
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
   const matchesHash = matchesOpenHash(id, hashAtStart);
-  const usable = matchesHash && isUsableSnapshot(view);
+  const usable = matchesHash && isUsableSnapshot(id, seq, view);
   if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq)) {
     missingOpen = { seq, hash: hashAtStart, view };
   }
@@ -76,9 +88,9 @@ export async function openCanvas(id, { replace = false } = {}) {
     missingOpen &&
     ![...pendingOpens].some(([openSeq, hash]) => openSeq > missingOpen.seq && matchesOpenHash(id, hash))
   ) {
-    const missing = missingOpen;
+    const missing = eligibleMissingOpen(id);
     missingOpen = null;
-    if ((!usable || seq < missing.seq) && matchesOpenHash(id, missing.hash) && !isStaleSnapshot(id, missing.seq)) {
+    if (!usable && missing) {
       if (id !== state.rootCanvasId) return openCanvas(state.rootCanvasId, { replace: true });
       navSeq = requestSeq;
       pendingOpens.clear();
@@ -113,7 +125,7 @@ export async function reloadView() {
   const seq = ++requestSeq;
   const view = await readSnapshot(id);
   if (hash !== location.hash || state.view.canvas?.id !== id) return;
-  if (!isUsableSnapshot(view) || !applySnapshot(id, seq, view)) return;
+  if (!isUsableSnapshot(id, seq, view) || !applySnapshot(id, seq, view)) return;
   render();
   updateSelectionChrome();
 }

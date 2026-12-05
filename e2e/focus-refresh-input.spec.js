@@ -355,6 +355,36 @@ test('Focus retains the held ring when an in-flight Refresh fails', async ({ pag
   await page.keyboard.up('Space');
 });
 
+test('Focus keeps a newer manual retry when an older snapshot applies', async ({ page }) => {
+  let tasks = [rent];
+  await page.route(focusRead, route => route.fulfill({ json: { tasks } }));
+  await page.goto('/focus');
+  const refresh = page.getByRole('button', { name: 'Refresh' });
+  const titles = page.locator('#three .title');
+  const banner = page.locator('#offline-banner');
+  const retry = page.getByText("Can't reach the board. Use refresh to try again.");
+  await expect(titles).toHaveText([rent.text]);
+  const [older] = await holdResponseBodies(page, '/api/focus?limit=all');
+  tasks = [books, rent];
+  await refresh.click();
+  await older.reading;
+  await page.route(focusRead, route => route.fulfill(unavailable), { times: 1 });
+  await refresh.click();
+  await expect(banner).toBeVisible();
+  await expect(retry).toBeVisible();
+
+  older.release();
+  await older.settled;
+  await expect(titles).toHaveText([books.text, rent.text]);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(banner).toBeHidden();
+  await expect(retry).toBeVisible();
+  tasks = [milk];
+  await refresh.click();
+  await expect(titles).toHaveText([milk.text]);
+  await expect(retry).toBeHidden();
+});
+
 test('Focus keeps a main Enter hold when the keypad Enter is released', async ({ page }) => {
   await page.route(focusRead, route => route.fulfill({ json: { tasks: [rent] } }));
   await page.route(`**/api/focus/${rent.id}/done`, route => route.fulfill({ json: { ok: true } }));

@@ -138,7 +138,7 @@ function showList(view, request, { batch, reconciling = false }) {
   for (const write of orderWrites) if (orderCovered(write)) orderWrites.delete(write);
   if (recoveringOrder && orderCovered(recoveringOrder)) recoveringOrder = null;
   if (orderCovered(committedOrder)) orderRefreshFailed = false;
-  loadFailed = false;
+  if (typeof loadFailed !== 'number' || request > loadFailed) loadFailed = false;
   acceptedOrderBatch = Math.max(acceptedOrderBatch, batch);
   // Genuine rejections still outlive reads started before the feedback.
   if (batch > rejectedOrder.batch || (!reconciling && request > rejectedOrder.request)) {
@@ -169,7 +169,7 @@ async function load({ reconciling = false, manual = false } = {}) {
       return;
     }
     if (!manual && loadFailed === false && (preserveList || writingDone)) return;
-    loadFailed = true;
+    loadFailed = manual ? Math.max(request, Number(loadFailed)) : loadFailed || true;
     return tasks.length ? renderMessage() : render();
   }
 }

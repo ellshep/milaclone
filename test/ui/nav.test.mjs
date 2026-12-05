@@ -1,41 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { state } from '../../public/js/state.js';
+import { HOME, RECIPES } from './nav-fixtures.mjs';
 
-// Issue #156: navigation moved out of main.js so the modules that navigate can be
-// imported and unit-tested without booting the app. Views below are real
-// GET /api/canvas/:id answers from a fresh board.
-const HOME = {
-  canvas: { id: 'c_Mdw_eBugqEbl', title: 'Home', parentCanvasId: null, color: 'slate', icon: null },
-  items: [
-    {
-      id: 'i_7p2D0Okt5x6J',
-      canvasId: 'c_Mdw_eBugqEbl',
-      parentItemId: null,
-      type: 'board',
-      x: 60,
-      y: 60,
-      w: 120,
-      h: 120,
-      z: 1,
-      color: null,
-      data: { childCanvasId: 'c_RSUfsf8PUv-N' },
-      _childTitle: 'Recipes',
-      _childCount: 0,
-      _childColor: 'slate',
-      _childIcon: 'house',
-      _childAgentAccess: false,
-    },
-  ],
-  breadcrumb: [{ id: 'c_Mdw_eBugqEbl', title: 'Home' }],
-};
-const RECIPES = {
-  canvas: { id: 'c_RSUfsf8PUv-N', title: 'Recipes', parentCanvasId: 'c_Mdw_eBugqEbl', color: 'slate', icon: 'house' },
-  items: [],
-  breadcrumb: [
-    { id: 'c_Mdw_eBugqEbl', title: 'Home' },
-    { id: 'c_RSUfsf8PUv-N', title: 'Recipes' },
-  ],
-};
 const VIEWS = { [HOME.canvas.id]: HOME, [RECIPES.canvas.id]: RECIPES };
 
 // Answers /api/canvas/<id> like the server. A board in `held` keeps its answer
@@ -216,6 +182,37 @@ describe('openCanvas', () => {
     stream.close();
     await older;
     expect({ view: state.view, offline: isOffline() }).toEqual({ view: fallback, offline: false });
+  });
+
+  it.each([
+    ['open', true],
+    ['open', false],
+    ['reload', true],
+    ['reload', false],
+  ])('blocks an older cached %s behind a pending 404 (newer open succeeds: %s)', async (method, succeeds) => {
+    const { id } = RECIPES.canvas;
+    await openCanvas(method === 'open' ? HOME.canvas.id : id, { replace: true });
+    const current = state.view;
+    const hash = location.hash;
+    const [cached, missing, newest] = Array.from({ length: 3 }, () => Promise.withResolvers());
+    fetch.mockReturnValueOnce(cached.promise).mockReturnValueOnce(missing.promise).mockReturnValueOnce(newest.promise);
+    const older = method === 'open' ? openCanvas(id) : reloadView();
+    const deletion = openCanvas(id);
+    const retry = openCanvas(id);
+
+    missing.resolve(Response.json({ error: 'not found' }, { status: 404 }));
+    await deletion;
+    cached.resolve(Response.json(RECIPES, { headers: { 'X-Mila-Cache': 'hit' } }));
+    await older;
+    expect(state.view).toBe(current);
+    expect(location.hash).toBe(hash);
+    expect(isOffline()).toBe(false);
+
+    newest.resolve(succeeds ? Response.json(RECIPES) : Response.json({ error: 'Unavailable' }, { status: 503 }));
+    await retry;
+    expect(crumbs()).toEqual(succeeds ? ['Home', 'Recipes'] : ['Home']);
+    expect(location.hash).toBe('#' + (succeeds ? id : HOME.canvas.id));
+    expect(isOffline()).toBe(false);
   });
 
   it.each([
