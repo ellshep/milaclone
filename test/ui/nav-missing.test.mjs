@@ -186,6 +186,44 @@ it('honors the newer live snapshot even after applying a cached one', async () =
   expect(location.hash).toBe('#' + id);
 });
 
+it.each([
+  ['reopen', 'reopen'],
+  ['reopen', 'reload'],
+  ['reload', 'reopen'],
+  ['reload', 'reload'],
+])('uses a live %s response that did not repaint to supersede an older %s 404', async (liveRead, missingRead) => {
+  const { id } = RECIPES.canvas;
+  const read = { reopen: () => openCanvas(id), reload: reloadView };
+  const cache = title => Response.json(recipesNamed(title), { headers: { 'X-Mila-Cache': 'hit' } });
+  await openCanvas(id, { replace: true });
+  let missingBody;
+  const body = new ReadableStream({ start: controller => (missingBody = controller) });
+  const missing = new Response(body, { status: 404 });
+  const live = Promise.withResolvers();
+  fetch.mockResolvedValueOnce(missing).mockReturnValueOnce(live.promise).mockResolvedValueOnce(cache('Rendered cache'));
+  const deleted = read[missingRead]();
+  const restored = read[liveRead]();
+  await openCanvas(id);
+  expect(crumbs()).toEqual(['Home', 'Rendered cache']);
+
+  live.resolve(Response.json(recipesNamed('Restored recipes')));
+  await restored;
+  expect(state.view.canvas.title).toBe('Rendered cache');
+  expect(isOffline()).toBe(false);
+  missingBody.enqueue(new TextEncoder().encode('{"error":"not found"}'));
+  missingBody.close();
+  await deleted;
+  expect(crumbs()).toEqual(['Home', 'Rendered cache']);
+  expect(location.hash).toBe('#' + id);
+  expect(isOffline()).toBe(false);
+
+  fetch.mockResolvedValueOnce(cache('Next cached view'));
+  await openCanvas(id);
+  expect(crumbs()).toEqual(['Home', 'Next cached view']);
+  expect(location.hash).toBe('#' + id);
+  expect(isOffline()).toBe(true);
+});
+
 describe('board history during a pending navigation', () => {
   beforeAll(initNav);
 
