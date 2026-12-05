@@ -224,6 +224,54 @@ it.each([
   expect(isOffline()).toBe(true);
 });
 
+it.each(['explicit failure first', 'fallback first', 'newer Home first', 'new destination'])(
+  'uses the current navigation intent when Home requests overlap (%s)',
+  async outcome => {
+    const { id } = RECIPES.canvas;
+    const homeId = HOME.canvas.id;
+    await openCanvas(id, { replace: true });
+    const homeStarted = Promise.withResolvers();
+    const home = Promise.withResolvers();
+    fetch.mockResolvedValueOnce(Response.json({ error: 'not found' }, { status: 404 })).mockImplementationOnce(url => {
+      homeStarted.resolve(url);
+      return home.promise;
+    });
+    const fallback = openCanvas(id);
+    expect(await homeStarted.promise).toBe('/api/canvas/' + homeId);
+    fetch.mockResolvedValueOnce(Response.json(recipesNamed('Restored recipes')));
+    await reloadView();
+    expect(state.view.canvas.title).toBe('Restored recipes');
+
+    const clicked = Promise.withResolvers();
+    fetch.mockReturnValueOnce(clicked.promise);
+    const openHome = openCanvas(homeId);
+    const useExplicit = outcome === 'newer Home first';
+    const superseded = outcome === 'new destination';
+    const length = history.length;
+    if (useExplicit) {
+      clicked.resolve(Response.json({ ...HOME, canvas: { ...HOME.canvas, title: 'Live Home' } }));
+      await openHome;
+    } else if (outcome !== 'fallback first') {
+      clicked.resolve(unavailable());
+      await openHome;
+      if (superseded) await openCanvas(id);
+    }
+    home.resolve(Response.json(HOME, { headers: { 'X-Mila-Cache': 'hit' } }));
+    await fallback;
+    expect(state.view.canvas.title).toBe(superseded ? 'Recipes' : useExplicit ? 'Live Home' : 'Home');
+    expect(location.hash).toBe('#' + (superseded ? id : homeId));
+    expect(history.state).toEqual({ i: superseded ? 0 : 1 });
+    expect(history.length).toBe(length + (superseded ? 0 : 1));
+    expect(isOffline()).toBe(!superseded && !useExplicit);
+    if (outcome === 'fallback first') {
+      clicked.resolve(unavailable());
+      await openHome;
+      expect(location.hash).toBe('#' + homeId);
+      expect(history.length).toBe(length + 1);
+    }
+  }
+);
+
 describe('board history during a pending navigation', () => {
   beforeAll(initNav);
   const nextHashChange = () => new Promise(resolve => window.addEventListener('hashchange', resolve, { once: true }));

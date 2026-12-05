@@ -1,6 +1,19 @@
 // Task IDs can repeat across lists. Keep each retained ring attached to its row.
 export const ringKey = task => JSON.stringify([task.listId, task.id]);
 
+export function currentDoneRow(row, tasks, tasksTruncated) {
+  const matches = tasks.filter(task => task.id === row.id);
+  const exact = matches.find(task => task.listId === row.listId);
+  if (exact) return exact;
+  const moves = matches.filter(
+    task => Number.isFinite(task.movedAt) && task.movedAt > (row.movedAt ?? 0) && task.createdAt === row.createdAt
+  );
+  const direct = moves.filter(task => task.movedFrom === row.listId);
+  if (direct.length === 1) return direct[0];
+  // When only the most recent hop is known, keep the warning named, not on a guessed row.
+  if (tasksTruncated || moves.length) return row;
+}
+
 export function renderFocusRings(threeEl, tasks, { buildTask, meta, isHeld, clearHold }) {
   const children = [...threeEl.children];
   const keep = new Map(children.map(li => [li.dataset.key, li]));

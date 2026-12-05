@@ -86,21 +86,31 @@ export async function openCanvas(id, { replace = false, fallback } = {}) {
     missingOpen = null;
   }
   const nav = navSeq;
-  const hashAtStart = location.hash;
-  pendingOpens.set(seq, hashAtStart);
+  const intent = { hash: location.hash, replace };
+  const open = { intent, fallback };
+  if (!fallback) {
+    for (const pending of pendingOpens.values()) {
+      if (pending.fallback && matchesOpenHash(id, pending.intent.hash)) pending.intent = intent;
+    }
+  }
+  pendingOpens.set(seq, open);
   const view = await readSnapshot(id, seq);
   if (nav !== navSeq) return;
   pendingOpens.delete(seq);
-  if (fallback && location.hash.slice(1) !== id && isStaleMissing(fallback.id, fallback.seq)) return;
+  if (fallback && open.intent === intent && location.hash.slice(1) !== id && isStaleMissing(fallback.id, fallback.seq))
+    return;
   // The URL moved to another board meanwhile (its hashchange event is still
   // queued): that navigation wins, so don't overwrite its hash with ours.
-  const matchesHash = matchesOpenHash(id, hashAtStart);
+  const { hash, replace: replaceEntry } = open.intent;
+  const matchesHash = matchesOpenHash(id, hash);
   const usable = matchesHash && considerSnapshot(id, seq, view);
   if (matchesHash && view?.errorStatus === 404 && (!missingOpen || seq > missingOpen.seq))
-    missingOpen = { seq, hash: hashAtStart, view };
+    missingOpen = { seq, hash, view };
   if (
     missingOpen &&
-    ![...pendingOpens].some(([openSeq, hash]) => openSeq > missingOpen.seq && matchesOpenHash(id, hash))
+    ![...pendingOpens].some(
+      ([openSeq, pending]) => openSeq > missingOpen.seq && matchesOpenHash(id, pending.intent.hash)
+    )
   ) {
     const missing = eligibleMissingOpen(id);
     missingOpen = null;
@@ -128,8 +138,8 @@ export async function openCanvas(id, { replace = false, fallback } = {}) {
     render();
     applyCam();
   }
-  const i = (history.state?.i ?? 0) + (replace ? 0 : 1);
-  if (location.hash.slice(1) !== id) history[replace ? 'replaceState' : 'pushState']({ i }, '', '#' + id);
+  const i = (history.state?.i ?? 0) + (replaceEntry ? 0 : 1);
+  if (location.hash.slice(1) !== id) history[replaceEntry ? 'replaceState' : 'pushState']({ i }, '', '#' + id);
 }
 
 // Re-fetch the current board after a server-side change (paste, restore) without

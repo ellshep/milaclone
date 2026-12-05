@@ -17,7 +17,7 @@
 
 import { connectionEpoch, readJSON, setOnline } from './connection.js';
 import { attachFocusDrag } from './focusdrag.js';
-import { focusHolds, renderFocusRings, ringKey } from './focusrings.js';
+import { currentDoneRow, focusHolds, renderFocusRings, ringKey } from './focusrings.js';
 import { dueLabel, isFixed, placementAfterDrop } from './focusorder.js';
 
 const HOLD_MS = 900; // the ring's charge; focus.css reads it as --hold
@@ -46,8 +46,9 @@ let tasksTruncated = false;
 let failedLoad = null;
 let orderRefreshFailed = false;
 let listRequest = 0;
-let lastListSuccess = 0;
 let appliedListRequest = 0;
+let lastDoneRequest = 0;
+const pendingListReads = new Set();
 const saving = new Map();
 const holds = focusHolds({
   holdMs: HOLD_MS,
@@ -73,6 +74,7 @@ const mode = () => (location.hash === '#list' ? 'list' : 'three');
 const hasUnconfirmedOrder = () => [...orderWrites].some(write => !write.committedAt);
 const busyForReconciliation = () => saving.size || hasUnconfirmedOrder() || holds.size() || isDragging();
 const orderCovered = write => write.committedAt > 0 && write.committedAt <= appliedListRequest;
+const listCutoff = () => Math.max(appliedListRequest, committedOrder.committedAt, lastDoneRequest);
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -102,38 +104,28 @@ function showOrderRefreshFailure() {
   renderMessage();
 }
 
-function currentDoneRow(row) {
-  const matches = tasks.filter(task => task.id === row.id);
-  const exact = matches.find(task => task.listId === row.listId);
-  if (exact) return exact;
-  const moves = matches.filter(
-    task => Number.isFinite(task.movedAt) && task.movedAt > (row.movedAt ?? 0) && task.createdAt === row.createdAt
-  );
-  const direct = moves.filter(task => task.movedFrom === row.listId);
-  if (direct.length === 1) return direct[0];
-  // When only the most recent hop is known, keep the warning named, not on a guessed row.
-  if (tasksTruncated || moves.length) return row;
-}
-
-function showList(view, request, { batch, reconciling = false }) {
+function showList(view, request, { batch, reconciling = false, completions }) {
   if (!Array.isArray(view?.tasks)) throw new Error('Focus is unavailable');
-  if (request < lastListSuccess || (reconciling && request !== reconciliationRequest)) return;
+  if (request < listCutoff()) {
+    if (!completions?.size || request < Math.max(appliedListRequest, committedOrder.committedAt)) return;
+    if (view.counts?.open !== view.tasks.length || view.tasks.some(task => completions.has(task.id))) return;
+  }
+  if (reconciling && request !== reconciliationRequest) return;
   if (reconciling && busyForReconciliation()) {
     deferredList = { view, request, batch };
     return;
   }
-  lastListSuccess = request;
   if (request >= reconciliationRequest) reconciliationRequest = 0;
   if (!reconciliationRequest) deferredList = null;
   tasks = view.tasks;
   tasksTruncated = view.counts?.open > tasks.length;
   for (const [id, row] of saving) {
-    if (row) saving.set(id, currentDoneRow(row) ?? row);
+    if (row) saving.set(id, currentDoneRow(row, tasks, tasksTruncated) ?? row);
   }
   const failed = [...doneFailures.values()];
   doneFailures.clear();
   for (const { row, request: rejectedAt } of failed) {
-    const task = currentDoneRow(row) ?? (request <= rejectedAt ? row : null);
+    const task = currentDoneRow(row, tasks, tasksTruncated) ?? (request <= rejectedAt ? row : null);
     if (task) doneFailures.set(ringKey(task), { row: task, request: rejectedAt });
   }
   appliedListRequest = request;
@@ -155,13 +147,19 @@ async function load({ reconciling = false, refresh = false } = {}) {
   const preserveList =
     reconcileOrder || reconciliationRequest || recoveringOrder || committedOrder.committedAt > appliedListRequest;
   if (reconciling) reconciliationRequest = request;
+  const completions = reconciling ? null : new Map();
+  if (completions) pendingListReads.add(completions);
   try {
-    showList(await readJSON('/api/focus?limit=all', { requireOk: true }), request, { batch, reconciling });
+    const view = await readJSON('/api/focus?limit=all', { requireOk: true });
+    if (completions && Array.isArray(view?.tasks)) {
+      for (const animation of completions.values()) await animation;
+    }
+    showList(view, request, { batch, reconciling, completions });
   } catch {
-    const cutoff = refresh ? appliedListRequest : lastListSuccess;
+    const cutoff = refresh ? appliedListRequest : listCutoff();
     if (request < cutoff || (reconciling && request !== reconciliationRequest)) return;
-    const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < lastListSuccess);
-    if (request >= lastListSuccess && committedOrder.committedAt > appliedListRequest) {
+    const recoveryNeedsSnapshot = reconciling && (recoveringOrder || committedOrder.committedAt < listCutoff());
+    if (request >= listCutoff() && committedOrder.committedAt > appliedListRequest) {
       if (committedOrder.unordered || recoveryNeedsSnapshot) showOrderRefreshFailure();
     }
     if (reconciling) {
@@ -172,6 +170,8 @@ async function load({ reconciling = false, refresh = false } = {}) {
     if (!refresh && failedLoad === 0 && (preserveList || writingDone)) return;
     failedLoad = Math.max(request, failedLoad ?? 0);
     return tasks.length ? renderMessage() : render();
+  } finally {
+    pendingListReads.delete(completions);
   }
 }
 
@@ -182,7 +182,7 @@ function markOverlappingOrders() {
 function refreshAfterOverlappingWrites() {
   if (deferredRingOrder && !saving.size) render();
   if (busyForReconciliation()) return;
-  const needsRecovery = reconciliationRequest ? reconciliationRequest < lastListSuccess : recoveringOrder;
+  const needsRecovery = reconciliationRequest ? reconciliationRequest < listCutoff() : recoveringOrder;
   if (reconcileOrder || needsRecovery) {
     reconcileOrder = false;
     deferredList = null;
@@ -284,24 +284,26 @@ async function finish(li) {
   const response = await fetch(`/api/focus/${encodeURIComponent(id)}/done`, { method: 'POST' }).catch(() => null);
   writingDone--;
   const ok = response?.ok;
+  const animation = cheer.then(async () => {
+    if (!ok) return;
+    li.classList.add('done');
+    await pause(FADE_MS);
+  });
   if (ok) {
     const cutoff = connectionEpoch();
-    lastListSuccess = ++listRequest;
+    lastDoneRequest = ++listRequest;
+    for (const completions of pendingListReads) completions.set(id, animation);
     void response
       .json()
       .then(() => setOnline(epoch, cutoff))
       .catch(() => {});
   }
-  await cheer;
-  if (ok) {
-    li.classList.add('done');
-    await pause(FADE_MS);
-  }
+  await animation;
   const row = saving.get(id);
   saving.delete(id);
   if (!ok) {
     li.classList.remove('charged');
-    const failed = row && (currentDoneRow(row) ?? row);
+    const failed = row && (currentDoneRow(row, tasks, tasksTruncated) ?? row);
     if (failed) {
       const failedKey = ringKey(failed);
       doneFailures.set(failedKey, { row: failed, request: listRequest });
@@ -378,10 +380,8 @@ async function saveOrder(ids) {
     });
     if (!response.ok) throw new Error(String(response.status));
     const cutoff = connectionEpoch();
-    const listCutoff = ++listRequest;
-    write.committedAt = listCutoff;
+    write.committedAt = ++listRequest;
     committedOrder = write;
-    lastListSuccess = listCutoff;
     reconcileOrder ||= overlaps || write.unordered || recoveringOrder !== null;
     recoveringOrder = null;
     const body = response.json().then(view => {
@@ -395,7 +395,7 @@ async function saveOrder(ids) {
     replacingRecovery = reconcileOrder || reconciliationRequest !== 0;
     if (replacingRecovery) refreshAfterOverlappingWrites();
     const view = await body;
-    if (orderWrites.has(write)) showList(view, listCutoff, { batch });
+    if (orderWrites.has(write)) showList(view, write.committedAt, { batch });
   } catch {
     if (write.committedAt) return;
     orderWrites.delete(write);
@@ -408,7 +408,7 @@ async function saveOrder(ids) {
     refreshAfterOverlappingWrites();
   } finally {
     if (orderWrites.delete(write)) {
-      if (!write.unordered && write.committedAt === lastListSuccess) {
+      if (!write.unordered && write.committedAt === listCutoff()) {
         if (replacingRecovery && !reconcileOrder && !reconciliationRequest && !recoveringOrder)
           showOrderRefreshFailure();
         else recoveringOrder = write;
