@@ -25,6 +25,20 @@
     <div id="topbar">
       <div class="dots"><i class="r"></i><i class="y"></i><i class="g"></i></div>
       <nav id="crumbs"></nav>
+      <!-- Formatting for the note, comment or link note being edited (richbar.js fills the buttons). -->
+      <div id="richbar" role="toolbar" aria-label="Formatting" hidden>
+        <div class="rb-style">
+          <button type="button" class="rb-btn rb-style-btn" data-act="styles" aria-haspopup="menu" title="Text style">
+            <span class="rb-style-label">Normal</span><i data-lucide="chevron-down"></i>
+          </button>
+          <div class="rb-styles" role="menu" hidden></div>
+        </div>
+        <div class="rb-marks"></div>
+        <form class="rb-link" hidden>
+          <input name="href" type="text" placeholder="Paste a link" aria-label="Link address" autocomplete="off" />
+          <button type="submit" class="rb-btn rb-apply">Apply</button>
+        </form>
+      </div>
       <div class="top-right">
         <button
           type="button"

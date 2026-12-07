@@ -29,6 +29,7 @@ import { initLines } from './lines.js';
 import { initLabels } from './labels.js';
 import { initSearch, openSearch } from './search.js';
 import { initExport } from './export.js';
+import { initRichbar } from './richbar.js';
 
 // Entry point: global keyboard + pointer handling and boot. Navigation lives in
 // nav.js; wiring for the viewport and toolbar lives in their own modules and is
@@ -139,7 +140,8 @@ document.addEventListener(
     if (isQuickNotesOpen()) return;
     if (!e.target.closest('#palette') && !e.target.closest('.swatch')) closePalette();
     if (!e.target.closest('#ctxmenu') && !e.target.closest('.item')) closeCtx();
-    if (state.editingId && !e.target.closest('.item')) exitEdit();
+    // The formatting bar works on the card being edited, so pressing it keeps the edit.
+    if (state.editingId && !e.target.closest('.item, #richbar')) exitEdit();
   },
   true
 );
@@ -181,6 +183,7 @@ initLines();
 initLabels();
 initSearch();
 initExport();
+initRichbar();
 
 (async function boot() {
   refreshIcons();

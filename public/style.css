@@ -213,6 +213,110 @@ textarea {
   font-size: 19px;
   letter-spacing: 0.2px;
 }
+/* ---------- formatting bar (richbar.js; the phone layout hides the top bar) ---------- */
+#richbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  position: relative;
+}
+#richbar[hidden] {
+  display: none;
+}
+#richbar .rb-marks {
+  display: flex;
+  gap: 2px;
+  padding-left: 6px;
+  margin-left: 4px;
+  border-left: 1px solid var(--rail-border);
+}
+#richbar .rb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+#richbar .rb-btn svg {
+  width: 16px;
+  height: 16px;
+}
+#richbar .rb-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+#richbar .rb-btn.active {
+  background: var(--select-soft);
+  color: var(--accent);
+}
+#richbar .rb-style-btn {
+  min-width: 108px;
+  justify-content: space-between;
+  color: var(--ink);
+}
+#richbar .rb-styles,
+#richbar .rb-link {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 60;
+  padding: 6px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  box-shadow: var(--card-shadow-hover);
+}
+#richbar .rb-styles {
+  left: 0;
+  display: grid;
+  min-width: 160px;
+}
+#richbar .rb-styles .rb-btn {
+  justify-content: flex-start;
+  color: var(--ink);
+}
+#richbar .rb-style-h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+#richbar .rb-style-h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+#richbar .rb-style-h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+#richbar .rb-link {
+  right: 0;
+  display: flex;
+  gap: 6px;
+}
+#richbar .rb-styles[hidden],
+#richbar .rb-link[hidden] {
+  display: none;
+}
+#richbar .rb-link input {
+  width: 240px;
+  padding: 5px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  background: var(--card-bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+#richbar .rb-apply {
+  color: var(--accent);
+}
 .top-right {
   margin-left: auto;
   display: flex;
