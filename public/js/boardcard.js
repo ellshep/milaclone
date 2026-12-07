@@ -98,6 +98,7 @@ function bindBoardOpen(el, it, target = it.data.childCanvasId) {
   el.addEventListener('pointerup', e => {
     if (e.pointerType === 'mouse') return; // mouse keeps using dblclick
     if (state.drag && state.drag.moved) return; // was a drag, not a tap
+    if (state.pan && state.pan.moved) return; // a Hand-mode pan that started on the card
     if (state.drag && state.drag.it && state.drag.it.id !== it.id) return;
     const now = performance.now();
     if (now - lastTap < 350 && Math.hypot(e.clientX - lastX, e.clientY - lastY) < 28) {

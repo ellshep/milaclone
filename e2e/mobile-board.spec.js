@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas } = require('./helpers');
+const { freshCanvas, touchDrag } = require('./helpers');
 
 // Taps the centre of an element once it's visible and holding still.
 // locator.tap() and click() wait for the element to keep its box across two
@@ -309,4 +309,42 @@ test('a new to-do row at the footer is panned into view, not the top of the list
   // Lining up the list's top (the old reveal) would leave the new row behind the footer.
   expect(focused.bottom).toBeLessThanOrEqual(bar.y + 2); // the row grows to fit its text a frame later
   expect(focused.top).toBeGreaterThanOrEqual(0);
+});
+
+// #259: the phone starts in Hand mode, where a drag on a card pans; Select draws a box.
+test('Hand mode pans from a card; the footer toggle switches to Select, where a drag selects', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const mk = (x, y, name) =>
+    page.evaluate(
+      b =>
+        fetch('/api/item', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(b),
+        }).then(r => r.json()),
+      { canvasId, type: 'file', x, y, data: { name } }
+    );
+  const a = await mk(20, 120, 'a.pdf');
+  const b = await mk(20, 260, 'b.pdf');
+  await page.goto('/#' + canvasId);
+  const card = page.locator(`.item[data-id="${a.id}"]`);
+  await expect(card).toBeVisible();
+  const toggle = page.locator('#mDragMode');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+  const cam = () => page.locator('#world').evaluate(w => w.style.transform);
+  const before = await cam();
+  const box = await card.boundingBox();
+  await touchDrag(page, { x: box.x + 20, y: box.y + 20 }, { x: box.x - 40, y: box.y - 30 });
+  await expect.poll(cam).not.toBe(before);
+  const saved = (await (await page.request.get('/api/canvas/' + canvasId)).json()).items.find(i => i.id === a.id);
+  expect([saved.x, saved.y]).toEqual([20, 120]);
+
+  await tap(toggle);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  const boxes = [await card.boundingBox(), await page.locator(`.item[data-id="${b.id}"]`).boundingBox()];
+  const right = Math.max(...boxes.map(r => r.x + r.width)) + 10;
+  const bottom = Math.max(...boxes.map(r => r.y + r.height)) + 10;
+  await touchDrag(page, { x: right, y: boxes[0].y - 10 }, { x: boxes[0].x - 5, y: bottom });
+  await expect(page.locator('#world .item.selected')).toHaveCount(2);
 });

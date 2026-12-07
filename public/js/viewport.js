@@ -157,6 +157,36 @@ export function chromeOffset(layoutHeight, vv) {
   };
 }
 
+// Pans the board with the pointer from `e` until it lifts. A press that moves
+// less than 4 px is a tap: `onTap(upEvent)` runs instead. A second finger
+// (pinch) takes over the camera and ends the pan.
+export function startPan(e, onTap) {
+  const pan = { sx: e.clientX, sy: e.clientY, cx: state.cam.x, cy: state.cam.y, moved: false };
+  state.pan = pan;
+  dom.stage.classList.add('panning');
+  const move = ev => {
+    if (state.pinching || state.pan !== pan) return;
+    const dx = ev.clientX - pan.sx,
+      dy = ev.clientY - pan.sy;
+    if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+    pan.moved = true;
+    state.cam.x = pan.cx + dx;
+    state.cam.y = pan.cy + dy;
+    applyCam();
+  };
+  const up = ev => {
+    if (state.pan === pan) state.pan = null;
+    dom.stage.classList.remove('panning');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', up);
+    if (!pan.moved && ev.type === 'pointerup' && !state.pinching) onTap?.(ev);
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', up);
+}
+
 // Two-finger pinch zoom for touch screens. Keeps the world point under the
 // initial pinch midpoint anchored to the moving midpoint, so it also pans.
 function initPinch() {

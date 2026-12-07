@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import { toast } from './util.js';
 import { applyCam, zoomBy, chromeOffset, revealEditing, isPhoneLayout } from './viewport.js';
-import { arm, disarm } from './tools.js';
+import { arm, disarm, setDragMode } from './tools.js';
 import { openCanvas } from './nav.js';
 import { openQuickNotes } from './quicknotes.js';
 import { openTrash } from './trash.js';
@@ -60,6 +60,9 @@ export function initMobile() {
     // Board selection chrome may own the footer; only restore the tab bar when idle.
     if (!el('mfBoard') || el('mfBoard').hidden) nav.hidden = false;
   };
+
+  // Hand (a drag pans, the phone's default) or Select (a drag on empty canvas selects).
+  el('mDragMode').onclick = () => setDragMode(state.dragMode === 'hand' ? 'select' : 'hand');
 
   el('mBoards').onclick = () => {
     if (state.rootCanvasId) openCanvas(state.rootCanvasId);

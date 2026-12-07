@@ -3,7 +3,7 @@
 import { state, dom, elMap } from './state.js';
 import { api } from './api.js';
 import { isLocked, zRange, snap, autoGrow } from './util.js';
-import { screenToWorld } from './viewport.js';
+import { screenToWorld, startPan } from './viewport.js';
 import { select, enterEdit, toggleSelect, selectedItems } from './editing.js';
 import { render } from './cards.js';
 import { sendUp, sendInto } from './clipboard.js';
@@ -28,6 +28,15 @@ export function onItemPointerDown(e, it, el) {
     e.preventDefault();
     window.getSelection()?.removeAllRanges();
     toggleSelect(it.id);
+    return;
+  }
+  if (state.dragMode === 'hand') {
+    // Hand mode: dragging a card pans the board; a tap selects (and edits) it as a click would.
+    e.preventDefault();
+    startPan(e, ev => {
+      select(it.id);
+      if (it.type !== 'board') maybeEdit(el, ev);
+    });
     return;
   }
   // Pressing a card that's part of a multi-selection keeps the group for a drag;

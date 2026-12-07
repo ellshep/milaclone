@@ -374,6 +374,34 @@ textarea {
 .top-phone-badge[hidden] {
   display: none;
 }
+.modewrap {
+  display: flex;
+  gap: 2px;
+  background: var(--hover);
+  border-radius: 9px;
+  padding: 2px;
+}
+.modewrap button {
+  display: grid;
+  place-items: center;
+  border: none;
+  background: none;
+  width: 28px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--ink-soft);
+}
+.modewrap button svg {
+  width: 15px;
+  height: 15px;
+}
+.modewrap button:hover {
+  background: var(--hover-strong);
+}
+.modewrap button.active {
+  background: var(--rail-bg);
+  color: var(--accent);
+}
 .zoomwrap {
   display: flex;
   align-items: center;
@@ -2229,6 +2257,31 @@ textarea {
     width: 26px;
     height: 26px;
   }
+  .mf-mode[aria-pressed='true'] .when-select,
+  .mf-mode[aria-pressed='false'] .when-hand {
+    display: none;
+  }
+  .mf-mode {
+    position: absolute;
+    right: 12px;
+    bottom: calc(100% + 12px);
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--card-border);
+    border-radius: 50%;
+    background: var(--card-bg);
+    color: var(--ink);
+    box-shadow: var(--card-shadow-hover);
+  }
+  .mf-mode span {
+    display: grid;
+  }
+  .mf-mode[aria-pressed='false'] {
+    color: var(--accent);
+  }
   .mf-tabs {
     display: flex;
     align-items: center;
@@ -3744,8 +3797,14 @@ body.qn-open .toast {
   pointer-events: none;
 }
 #stage.space-pan,
-#stage.space-pan .item {
+#stage.space-pan .item,
+#stage.hand-mode,
+#stage.hand-mode .item:not(.editing) {
   cursor: grab;
+}
+#stage.hand-mode.panning,
+#stage.hand-mode.panning .item {
+  cursor: grabbing;
 }
 #stage.space-pan.panning,
 #stage.space-pan.panning .item {

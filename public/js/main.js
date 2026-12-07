@@ -17,7 +17,7 @@ import { closePalette, closeCtx } from './menus.js';
 import { initNav, openCanvas, reloadView } from './nav.js';
 import { duplicateSelected } from './clipboard.js';
 import { nudgeSelection } from './drag.js';
-import { arm, disarm, initTools } from './tools.js';
+import { arm, disarm, initTools, setDragMode } from './tools.js';
 import { initMobile } from './mobile.js';
 import { initBoardChrome } from './boardchrome.js';
 import { initQuickNotes, isQuickNotesOpen } from './quicknotes.js';
@@ -125,6 +125,10 @@ document.addEventListener('keydown', e => {
         .filter(i => !i.parentItemId && !elMap.get(i.id)?.classList.contains('filtered-out'))
         .map(i => i.id)
     );
+    return;
+  }
+  if (!mod && (e.key.toLowerCase() === 'h' || e.key.toLowerCase() === 'v')) {
+    setDragMode(e.key.toLowerCase() === 'h' ? 'hand' : 'select');
     return;
   }
   const map = { n: 'note', l: 'link', t: 'todo', b: 'board', c: 'column', m: 'comment' };

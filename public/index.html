@@ -67,6 +67,14 @@
         </button>
         <button type="button" class="ghost" id="filterBtn" aria-haspopup="menu" aria-expanded="false">Filter</button>
         <button type="button" class="ghost" id="exportBtn" aria-haspopup="menu" aria-expanded="false">Export</button>
+        <div class="modewrap" role="group" aria-label="What dragging the board does">
+          <button type="button" data-drag-mode="select" title="Select (V): drag to select cards" aria-label="Select">
+            <i data-lucide="mouse-pointer-2"></i>
+          </button>
+          <button type="button" data-drag-mode="hand" title="Hand (H): drag to move around the board" aria-label="Hand">
+            <i data-lucide="hand"></i>
+          </button>
+        </div>
         <div class="zoomwrap">
           <button id="zoomOut" title="Zoom out">−</button>
           <span class="lvl" id="zoomLvl">100%</span>
@@ -208,6 +216,11 @@
     </header>
 
     <nav id="mfooter">
+      <!-- Floats just above the footer, so it follows the footer over the keyboard. -->
+      <button class="mf-mode" id="mDragMode" aria-label="Hand: dragging moves around the board" aria-pressed="true">
+        <span class="when-hand"><i data-lucide="hand"></i></span>
+        <span class="when-select"><i data-lucide="mouse-pointer-2"></i></span>
+      </button>
       <div class="mf-row" id="mfNav">
         <button class="mf-icon" id="mMore" aria-label="More options"><i data-lucide="ellipsis"></i></button>
         <div class="mf-tabs">
@@ -412,8 +425,10 @@
       <dl class="shortcuts">
         <dt>N L T B C M</dt>
         <dd>Place a note, link, to-do, board, column or comment</dd>
+        <dt>V / H</dt>
+        <dd>Select or Hand: what dragging the board does</dd>
         <dt>Drag empty canvas</dt>
-        <dd>Select a group of cards</dd>
+        <dd>Select a group of cards (Hand: pan)</dd>
         <dt>Shift-click</dt>
         <dd>Add or remove a card from the selection</dd>
         <dt>Space-drag / middle-drag</dt>
