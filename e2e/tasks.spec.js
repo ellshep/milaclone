@@ -148,3 +148,26 @@ test('#255: Backspace in an emptied task removes it, moves the caret up and neve
   await expect(first).toBeFocused();
   expect(await first.evaluate(f => f.selectionStart)).toBe(0);
 });
+
+test('#256: editing a scrolled tall to-do on desktop never moves the board', async ({ page }) => {
+  const id = await freshCanvas(page);
+  await todo(
+    page,
+    id,
+    Array.from({ length: 30 }, (_, i) => t('r' + i, 'Row ' + i))
+  );
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, 500);
+  const cam = () => page.locator('#world').evaluate(w => w.style.transform);
+  await expect.poll(cam).toContain('-440px');
+  const before = await cam();
+  const row = page.locator('.task .txt').nth(18);
+  const box = await row.boundingBox();
+  await page.mouse.click(box.x + 30, box.y + 6); // selects and edits the card
+  await expect(page.locator('.item.type-todo')).toHaveClass(/editing/);
+  await page.mouse.click(box.x + 30, box.y + 6);
+  await expect(row).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Enter');
+  await expect(page.locator('.task .txt')).toHaveCount(35);
+  expect(await cam()).toBe(before);
+});

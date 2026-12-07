@@ -278,3 +278,35 @@ test('the phone footer labels a selected note and a board card', async ({ page }
       ])
     );
 });
+
+// #256: in a long list, the row being typed in (not the card's top) is kept above the footer.
+test('a new to-do row at the footer is panned into view, not the top of the list', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const tasks = Array.from({ length: 30 }, (_, i) => ({ id: 'r' + i, text: 'Row ' + i, status: 'open' }));
+  await page.evaluate(
+    b =>
+      fetch('/api/item', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+    { canvasId, type: 'todo', x: 20, y: 40, data: { title: 'Long', tasks } }
+  );
+  await page.goto('/#' + canvasId);
+  const card = page.locator('.item.type-todo');
+  await expect(card).toBeVisible();
+  const footerTop = await page.locator('#mfooter').evaluate(el => el.getBoundingClientRect().top);
+  // The last row that sits wholly above the footer.
+  const n = await page
+    .locator('.task .txt')
+    .evaluateAll((fs, top) => fs.filter(f => f.getBoundingClientRect().bottom < top - 4).length - 1, footerTop);
+  const row = page.locator('.task .txt').nth(n);
+  const box = await row.boundingBox();
+  await page.touchscreen.tap(box.x + 40, box.y + box.height / 2);
+  await expect(card).toHaveClass(/editing/);
+  if (!(await row.evaluate(f => f === document.activeElement)))
+    await page.touchscreen.tap(box.x + 40, box.y + box.height / 2);
+  await expect(row).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
+  const focused = await page.evaluate(() => document.activeElement.getBoundingClientRect().toJSON());
+  const bar = await page.locator('#mfooter').boundingBox();
+  // Lining up the list's top (the old reveal) would leave the new row behind the footer.
+  expect(focused.bottom).toBeLessThanOrEqual(bar.y + 2); // the row grows to fit its text a frame later
+  expect(focused.top).toBeGreaterThanOrEqual(0);
+});

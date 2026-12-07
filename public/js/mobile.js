@@ -2,7 +2,7 @@
 
 import { state } from './state.js';
 import { toast } from './util.js';
-import { applyCam, zoomBy, chromeOffset, revealEditing } from './viewport.js';
+import { applyCam, zoomBy, chromeOffset, revealEditing, isPhoneLayout } from './viewport.js';
 import { arm, disarm } from './tools.js';
 import { openCanvas } from './nav.js';
 import { openQuickNotes } from './quicknotes.js';
@@ -174,7 +174,7 @@ function pinChromeToVisualViewport() {
   }
 
   // Only the phone layout makes the Labels dialog a bottom sheet; on a wider screen it stays centred.
-  const phone = window.matchMedia('(max-width: 768px)').matches;
+  const phone = isPhoneLayout();
   for (const node of phone ? [sheet, labels] : [sheet]) {
     node.style.transformOrigin = 'left bottom';
     node.style.transform = 'translate(' + pin.tx + 'px, ' + pin.tyBottom + 'px) scale(' + pin.inv + ')';
