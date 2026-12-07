@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas } = require('./helpers');
+const { freshCanvas, touchDrag } = require('./helpers');
 
 // Taps the centre of an element once it's visible and holding still.
 // locator.tap() and click() wait for the element to keep its box across two
@@ -277,4 +277,110 @@ test('the phone footer labels a selected note and a board card', async ({ page }
         [board.id, ['outside']],
       ])
     );
+});
+
+// #256: in a long list, the row being typed in (not the card's top) is kept above the footer.
+test('a new to-do row at the footer is panned into view, not the top of the list', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const tasks = Array.from({ length: 30 }, (_, i) => ({ id: 'r' + i, text: 'Row ' + i, status: 'open' }));
+  await page.evaluate(
+    b =>
+      fetch('/api/item', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }),
+    { canvasId, type: 'todo', x: 20, y: 40, data: { title: 'Long', tasks } }
+  );
+  await page.goto('/#' + canvasId);
+  const card = page.locator('.item.type-todo');
+  await expect(card).toBeVisible();
+  const footerTop = await page.locator('#mfooter').evaluate(el => el.getBoundingClientRect().top);
+  // The last row that sits wholly above the footer.
+  const n = await page
+    .locator('.task .txt')
+    .evaluateAll((fs, top) => fs.filter(f => f.getBoundingClientRect().bottom < top - 4).length - 1, footerTop);
+  const row = page.locator('.task .txt').nth(n);
+  const box = await row.boundingBox();
+  await page.touchscreen.tap(box.x + 40, box.y + box.height / 2);
+  await expect(card).toHaveClass(/editing/);
+  if (!(await row.evaluate(f => f === document.activeElement)))
+    await page.touchscreen.tap(box.x + 40, box.y + box.height / 2);
+  await expect(row).toBeFocused();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Enter');
+  const focused = await page.evaluate(() => document.activeElement.getBoundingClientRect().toJSON());
+  const bar = await page.locator('#mfooter').boundingBox();
+  // Lining up the list's top (the old reveal) would leave the new row behind the footer.
+  expect(focused.bottom).toBeLessThanOrEqual(bar.y + 2); // the row grows to fit its text a frame later
+  expect(focused.top).toBeGreaterThanOrEqual(0);
+});
+
+// #259: the phone starts in Hand mode, where a drag on a card pans; Select draws a box.
+test('Hand mode pans from a card; the footer toggle switches to Select, where a drag selects', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const mk = (x, y, name) =>
+    page.evaluate(
+      b =>
+        fetch('/api/item', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(b),
+        }).then(r => r.json()),
+      { canvasId, type: 'file', x, y, data: { name } }
+    );
+  const a = await mk(20, 120, 'a.pdf');
+  const b = await mk(20, 260, 'b.pdf');
+  await page.goto('/#' + canvasId);
+  const card = page.locator(`.item[data-id="${a.id}"]`);
+  await expect(card).toBeVisible();
+  const toggle = page.locator('#mDragMode');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+
+  const cam = () => page.locator('#world').evaluate(w => w.style.transform);
+  const before = await cam();
+  const box = await card.boundingBox();
+  await touchDrag(page, { x: box.x + 20, y: box.y + 20 }, { x: box.x - 40, y: box.y - 30 });
+  await expect.poll(cam).not.toBe(before);
+  const saved = (await (await page.request.get('/api/canvas/' + canvasId)).json()).items.find(i => i.id === a.id);
+  expect([saved.x, saved.y]).toEqual([20, 120]);
+
+  await tap(toggle);
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  const boxes = [await card.boundingBox(), await page.locator(`.item[data-id="${b.id}"]`).boundingBox()];
+  const right = Math.max(...boxes.map(r => r.x + r.width)) + 10;
+  const bottom = Math.max(...boxes.map(r => r.y + r.height)) + 10;
+  await touchDrag(page, { x: right, y: boxes[0].y - 10 }, { x: boxes[0].x - 5, y: bottom });
+  await expect(page.locator('#world .item.selected')).toHaveCount(2);
+});
+
+// #260: a card moves only after a long-press, so a quick swipe from a card can't fling it.
+test('a quick drag from a card never moves it; a long-press then a drag does', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const a = await page.evaluate(
+    b =>
+      fetch('/api/item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(b),
+      }).then(r => r.json()),
+    { canvasId, type: 'file', x: 20, y: 120, data: { name: 'a.pdf' } }
+  );
+  await page.goto('/#' + canvasId);
+  const card = page.locator(`.item[data-id="${a.id}"]`);
+  await expect(card).toBeVisible();
+  const where = async () => {
+    const it = (await (await page.request.get('/api/canvas/' + canvasId)).json()).items[0];
+    return [it.x, it.y];
+  };
+  await tap(page.locator('#mDragMode')); // Select: a quick drag would draw a selection box
+  let box = await card.boundingBox();
+  await touchDrag(page, { x: box.x + 20, y: box.y + 20 }, { x: box.x + 80, y: box.y + 100 });
+  await page.waitForTimeout(300);
+  expect(await where()).toEqual([20, 120]);
+  expect((await card.boundingBox()).y).toBe(box.y);
+
+  box = await card.boundingBox();
+  const saved = page.waitForResponse(r => r.url().includes('/api/item') && r.request().method() === 'PATCH');
+  await touchDrag(page, { x: box.x + 20, y: box.y + 20 }, { x: box.x + 60, y: box.y + 100 }, { hold: 500 });
+  await saved;
+  const [x, y] = await where();
+  expect(x).toBeGreaterThan(40);
+  expect(y).toBeGreaterThan(180);
+  await expect(card).not.toHaveClass(/lifted|dragging/);
 });

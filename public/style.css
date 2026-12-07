@@ -213,6 +213,110 @@ textarea {
   font-size: 19px;
   letter-spacing: 0.2px;
 }
+/* ---------- formatting bar (richbar.js; the phone layout hides the top bar) ---------- */
+#richbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  position: relative;
+}
+#richbar[hidden] {
+  display: none;
+}
+#richbar .rb-marks {
+  display: flex;
+  gap: 2px;
+  padding-left: 6px;
+  margin-left: 4px;
+  border-left: 1px solid var(--rail-border);
+}
+#richbar .rb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 13px;
+  cursor: pointer;
+}
+#richbar .rb-btn svg {
+  width: 16px;
+  height: 16px;
+}
+#richbar .rb-btn:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+#richbar .rb-btn.active {
+  background: var(--select-soft);
+  color: var(--accent);
+}
+#richbar .rb-style-btn {
+  min-width: 108px;
+  justify-content: space-between;
+  color: var(--ink);
+}
+#richbar .rb-styles,
+#richbar .rb-link {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 60;
+  padding: 6px;
+  background: var(--card-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 10px;
+  box-shadow: var(--card-shadow-hover);
+}
+#richbar .rb-styles {
+  left: 0;
+  display: grid;
+  min-width: 160px;
+}
+#richbar .rb-styles .rb-btn {
+  justify-content: flex-start;
+  color: var(--ink);
+}
+#richbar .rb-style-h1 {
+  font-size: 18px;
+  font-weight: 600;
+}
+#richbar .rb-style-h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+#richbar .rb-style-h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+#richbar .rb-link {
+  right: 0;
+  display: flex;
+  gap: 6px;
+}
+#richbar .rb-styles[hidden],
+#richbar .rb-link[hidden] {
+  display: none;
+}
+#richbar .rb-link input {
+  width: 240px;
+  padding: 5px 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  background: var(--card-bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+#richbar .rb-apply {
+  color: var(--accent);
+}
 .top-right {
   margin-left: auto;
   display: flex;
@@ -269,6 +373,34 @@ textarea {
 }
 .top-phone-badge[hidden] {
   display: none;
+}
+.modewrap {
+  display: flex;
+  gap: 2px;
+  background: var(--hover);
+  border-radius: 9px;
+  padding: 2px;
+}
+.modewrap button {
+  display: grid;
+  place-items: center;
+  border: none;
+  background: none;
+  width: 28px;
+  height: 24px;
+  border-radius: 7px;
+  color: var(--ink-soft);
+}
+.modewrap button svg {
+  width: 15px;
+  height: 15px;
+}
+.modewrap button:hover {
+  background: var(--hover-strong);
+}
+.modewrap button.active {
+  background: var(--rail-bg);
+  color: var(--accent);
 }
 .zoomwrap {
   display: flex;
@@ -441,7 +573,11 @@ textarea {
 :where(#stage:not(.armed, .panning) #world) > .item {
   cursor: grab;
 }
-.item.dragging {
+.item.lifted {
+  transform: scale(1.03); /* a long-press lifted it: it follows the finger now */
+}
+.item.dragging,
+.item.lifted {
   box-shadow: var(--card-shadow-hover);
   cursor: grabbing;
   z-index: 9999 !important;
@@ -946,9 +1082,8 @@ textarea {
   position: relative;
 }
 .task .grip {
-  position: absolute;
-  left: calc(var(--indent, 0) * 20px - 16px);
-  top: 4px;
+  flex: 0 0 auto;
+  margin: 3px 0 0 -5px; /* sits close to the × on its left */
   display: grid;
   color: var(--ink-faint);
   opacity: 0;
@@ -1031,6 +1166,7 @@ textarea {
   text-decoration: line-through;
 }
 .task .del {
+  flex: 0 0 auto;
   opacity: 0;
   border: none;
   background: none;
@@ -2124,6 +2260,31 @@ textarea {
   .mf-icon svg {
     width: 26px;
     height: 26px;
+  }
+  .mf-mode[aria-pressed='true'] .when-select,
+  .mf-mode[aria-pressed='false'] .when-hand {
+    display: none;
+  }
+  .mf-mode {
+    position: absolute;
+    right: 12px;
+    bottom: calc(100% + 12px);
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--card-border);
+    border-radius: 50%;
+    background: var(--card-bg);
+    color: var(--ink);
+    box-shadow: var(--card-shadow-hover);
+  }
+  .mf-mode span {
+    display: grid;
+  }
+  .mf-mode[aria-pressed='false'] {
+    color: var(--accent);
   }
   .mf-tabs {
     display: flex;
@@ -3640,8 +3801,14 @@ body.qn-open .toast {
   pointer-events: none;
 }
 #stage.space-pan,
-#stage.space-pan .item {
+#stage.space-pan .item,
+#stage.hand-mode,
+#stage.hand-mode .item:not(.editing) {
   cursor: grab;
+}
+#stage.hand-mode.panning,
+#stage.hand-mode.panning .item {
+  cursor: grabbing;
 }
 #stage.space-pan.panning,
 #stage.space-pan.panning .item {

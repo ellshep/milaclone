@@ -60,6 +60,7 @@ export const state = {
   selectedId: null, // the primary selected card (rename, board chrome)
   selection: new Set(), // every selected card id, primary included
   spaceDown: false, // space held: dragging pans instead of selecting
+  dragMode: 'select', // 'select' | 'hand': what a plain drag on the board does (tools.js setDragMode)
   editingId: null,
   clipboard: null,
   pendingImageWorld: null,

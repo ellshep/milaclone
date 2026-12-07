@@ -4,7 +4,7 @@
 // leaves the board consistent (no thrown error or `{ error }` card).
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas, place } = require('./helpers');
+const { freshCanvas, place, trashViaMenu } = require('./helpers');
 
 const api = (page, method, url, body) =>
   page.evaluate(
@@ -52,7 +52,7 @@ test('deleting a card offline keeps it and does not say it moved to trash', asyn
     r.request().method() === 'DELETE' ? r.abort('internetdisconnected') : r.continue()
   );
   await expect(page.locator('#offline-banner')).toBeHidden();
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card);
   await expect(page.locator('#offline-banner')).toBeVisible();
   await expect(page.locator('#toast')).toHaveText('Could not confirm the change was saved');
   await expect(card).toBeVisible();

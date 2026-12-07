@@ -7,7 +7,6 @@ import { initViewport, zoomBy, zoomToFit, resetZoom } from './viewport.js';
 import {
   deselect,
   renameSelected,
-  deleteSelection,
   exitEdit,
   undoDelete,
   flushAllSaves,
@@ -18,7 +17,7 @@ import { closePalette, closeCtx } from './menus.js';
 import { initNav, openCanvas, reloadView } from './nav.js';
 import { duplicateSelected } from './clipboard.js';
 import { nudgeSelection } from './drag.js';
-import { arm, disarm, initTools } from './tools.js';
+import { arm, disarm, initTools, setDragMode } from './tools.js';
 import { initMobile } from './mobile.js';
 import { initBoardChrome } from './boardchrome.js';
 import { initQuickNotes, isQuickNotesOpen } from './quicknotes.js';
@@ -30,6 +29,7 @@ import { initLines } from './lines.js';
 import { initLabels } from './labels.js';
 import { initSearch, openSearch } from './search.js';
 import { initExport } from './export.js';
+import { initRichbar } from './richbar.js';
 
 // Entry point: global keyboard + pointer handling and boot. Navigation lives in
 // nav.js; wiring for the viewport and toolbar lives in their own modules and is
@@ -116,18 +116,19 @@ document.addEventListener('keydown', e => {
     renameSelected();
     return;
   }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && state.selection.size) {
-    e.preventDefault();
-    deleteSelection();
-  }
+  // No key trashes a card: only its trash button, its menu and the board Delete buttons do (#255).
   if (mod && e.key.toLowerCase() === 'a') {
     e.preventDefault();
-    // Not the cards a label filter has dimmed or hidden: Delete must only hit what you see.
+    // Not the cards a label filter has dimmed or hidden: acting on the selection must only hit what you see.
     selectIds(
       state.view.items
         .filter(i => !i.parentItemId && !elMap.get(i.id)?.classList.contains('filtered-out'))
         .map(i => i.id)
     );
+    return;
+  }
+  if (!mod && (e.key.toLowerCase() === 'h' || e.key.toLowerCase() === 'v')) {
+    setDragMode(e.key.toLowerCase() === 'h' ? 'hand' : 'select');
     return;
   }
   const map = { n: 'note', l: 'link', t: 'todo', b: 'board', c: 'column', m: 'comment' };
@@ -143,7 +144,8 @@ document.addEventListener(
     if (isQuickNotesOpen()) return;
     if (!e.target.closest('#palette') && !e.target.closest('.swatch')) closePalette();
     if (!e.target.closest('#ctxmenu') && !e.target.closest('.item')) closeCtx();
-    if (state.editingId && !e.target.closest('.item')) exitEdit();
+    // The formatting bar works on the card being edited, so pressing it keeps the edit.
+    if (state.editingId && !e.target.closest('.item, #richbar')) exitEdit();
   },
   true
 );
@@ -185,6 +187,7 @@ initLines();
 initLabels();
 initSearch();
 initExport();
+initRichbar();
 
 (async function boot() {
   refreshIcons();

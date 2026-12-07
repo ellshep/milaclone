@@ -4,7 +4,7 @@
 // accumulated/flushed saves, and browser history between boards.
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas, place } = require('./helpers');
+const { freshCanvas, place, trashViaMenu } = require('./helpers');
 
 // Create a board holding one note, straight through the API.
 async function boardWithNote(page, canvasId, body) {
@@ -41,7 +41,7 @@ test('cmd+Z brings back a deleted board with everything inside it', async ({ pag
   await boardWithNote(page, canvasId, 'precious');
   await page.reload();
   await page.locator('.item.type-board .tile').click();
-  await page.keyboard.press('Delete');
+  await trashViaMenu(page.locator('.item.type-board'));
   await expect(page.locator('.item.type-board')).toHaveCount(0);
 
   await page.keyboard.press('ControlOrMeta+z');

@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas } = require('./helpers');
+const { freshCanvas, trashViaMenu } = require('./helpers');
 
 // P3a · Selection set, selection box, group actions, stacking order.
 
@@ -141,7 +141,7 @@ test('F3.2 deleting a selection is undone in one go; cmd+A selects everything', 
   await page.keyboard.press('ControlOrMeta+a');
   expect(await selectedCount(page)).toBe(3);
 
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card(cards[0]));
   await expect(page.locator('#world .item')).toHaveCount(0);
   await expect(page.locator('#toast')).toContainText('Moved 3 cards to trash');
   await page.locator('#toast .toast-action').click();
@@ -217,9 +217,9 @@ test('Lock Position on a multi-selection locks every selected card', async ({ pa
 test('cmd+Z after restoring the latest delete from the Trash sheet undoes the one before', async ({ page }) => {
   const { cards, card } = await threeCards(page);
   await card(cards[0]).click();
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card(cards[0]));
   await card(cards[1]).click();
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card(cards[1]));
   await page.click('#trashBtn');
   await page.locator(`#trashList li[data-id="${cards[1].id}"] .trash-restore`).click();
   await expect(card(cards[1])).toBeVisible();
@@ -233,4 +233,54 @@ test('Space on a focused button presses it instead of starting a pan', async ({ 
   await page.locator('#trashBtn').focus();
   await page.keyboard.press('Space');
   await expect(page.locator('#trashDialog')).toHaveAttribute('open', '');
+});
+
+test('#259: in Hand mode a drag on a card pans the board and a click still selects; V brings the selection box back', async ({
+  page,
+}) => {
+  const { cards, card } = await threeCards(page);
+  const cam = () => page.locator('#world').evaluate(w => w.style.transform);
+  await expect(page.locator('[data-drag-mode="select"]')).toHaveClass(/active/);
+  await page.keyboard.press('h');
+  await expect(page.locator('[data-drag-mode="hand"]')).toHaveClass(/active/);
+  await expect(page.locator('#stage')).toHaveCSS('cursor', 'grab');
+
+  const before = await cam();
+  const b = await card(cards[0]).boundingBox();
+  await page.mouse.move(b.x + 20, b.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 120, b.y + 80, { steps: 5 });
+  await page.mouse.up();
+  expect(await cam()).not.toBe(before);
+  const saved = (await (await page.request.get('/api/canvas/' + cards[0].canvasId)).json()).items.find(
+    i => i.id === cards[0].id
+  );
+  expect([saved.x, saved.y]).toEqual([cards[0].x, cards[0].y]);
+  await expect(page.locator('#world .item.selected')).toHaveCount(0);
+
+  const a = await card(cards[1]).boundingBox();
+  await page.mouse.click(a.x + 20, a.y + 20);
+  await expect(card(cards[1])).toHaveClass(/selected/);
+
+  // Empty canvas pans too; then V draws a selection box over the cards again.
+  const moved = await cam();
+  await page.mouse.move(900, 600);
+  await page.mouse.down();
+  await page.mouse.move(850, 560, { steps: 4 });
+  await page.mouse.up();
+  expect(await cam()).not.toBe(moved);
+  await page.keyboard.press('v');
+  await expect(page.locator('[data-drag-mode="select"]')).toHaveClass(/active/);
+  const boxes = await Promise.all(cards.map(c => card(c).boundingBox()));
+  await page.mouse.move(Math.min(...boxes.map(r => r.x)) - 20, Math.min(...boxes.map(r => r.y)) - 20);
+  await page.mouse.down();
+  await page.mouse.move(
+    Math.max(...boxes.map(r => r.x + r.width)) + 20,
+    Math.max(...boxes.map(r => r.y + r.height)) + 20,
+    {
+      steps: 5,
+    }
+  );
+  await page.mouse.up();
+  expect(await selectedCount(page)).toBe(3);
 });

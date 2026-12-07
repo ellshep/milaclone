@@ -3,7 +3,7 @@
 import { state, dom } from './state.js';
 import { toast } from './util.js';
 import { addFiles } from './capture.js';
-import { screenToWorld, applyCam } from './viewport.js';
+import { screenToWorld, startPan, isPhoneLayout } from './viewport.js';
 import { createAt, defaultsFor } from './create.js';
 import { deselect, selectIds } from './editing.js';
 import { elMap } from './state.js';
@@ -11,7 +11,29 @@ import { startLine } from './lines.js';
 import { startPin } from './pins.js';
 import { pickTemplate } from './templates.js';
 
-// Toolbar arming, canvas panning + placing new cards, and file/image uploads.
+// Toolbar arming, canvas panning + placing new cards, the Hand / Select drag
+// mode, and file/image uploads.
+
+// Hand: a plain drag anywhere on the board pans it, even one that starts on a
+// card (drag.js), and a tap still selects. Select: a drag on empty canvas draws
+// a selection box and a drag on a card moves it. Space-drag, middle-drag and
+// a pinch always pan. Starts as Select on desktop and Hand on the phone; not saved.
+export function setDragMode(mode) {
+  state.dragMode = mode;
+  dom.stage.classList.toggle('hand-mode', mode === 'hand');
+  for (const b of document.querySelectorAll('[data-drag-mode]')) {
+    b.classList.toggle('active', b.dataset.dragMode === mode);
+    b.setAttribute('aria-pressed', String(b.dataset.dragMode === mode));
+  }
+  const phone = document.getElementById('mDragMode');
+  if (phone) {
+    phone.setAttribute('aria-pressed', String(mode === 'hand'));
+    phone.setAttribute(
+      'aria-label',
+      mode === 'hand' ? 'Hand: dragging moves around the board' : 'Select: dragging selects cards'
+    );
+  }
+}
 
 export function arm(tool, btn) {
   disarm();
@@ -49,7 +71,7 @@ function linePoints(el) {
 // current selection). The selection updates live while dragging. Card rects are
 // measured once (nothing moves mid-box), and the stage captures the pointer so a
 // release outside the window still ends the box.
-function startMarquee(e) {
+export function startMarquee(e) {
   const base = e.shiftKey ? [...state.selection] : [];
   if (!e.shiftKey) deselect();
   const box = document.createElement('div');
@@ -69,6 +91,7 @@ function startMarquee(e) {
       t = Math.min(sy, ev.clientY),
       r = Math.max(sx, ev.clientX),
       b = Math.max(sy, ev.clientY);
+    if (state.pinching) return end(); // a second finger: the pinch takes over
     if (!moved && r - l < 3 && b - t < 3) return;
     moved = true;
     Object.assign(box.style, {
@@ -133,31 +156,21 @@ export function initTools() {
       } else createAt(t, w.x - defaultsFor(t).w / 2, w.y - 20);
       return;
     }
-    // Left-drag on empty canvas draws a selection box; space-drag, middle-drag
-    // and touch pan (decision D2).
-    if (e.button === 0 && !state.spaceDown && e.pointerType !== 'touch') {
+    // In Select mode a left-drag (or one finger) on empty canvas draws a
+    // selection box; Hand mode, space-drag and middle-drag pan (decision D2).
+    if (e.button === 0 && !state.spaceDown && state.dragMode === 'select') {
       startMarquee(e);
       return;
     }
     e.preventDefault(); // middle-click autoscroll
     deselect();
-    state.pan = { sx: e.clientX, sy: e.clientY, cx: state.cam.x, cy: state.cam.y };
-    dom.stage.classList.add('panning');
-    const move = ev => {
-      if (state.pinching || !state.pan) return;
-      state.cam.x = state.pan.cx + (ev.clientX - state.pan.sx);
-      state.cam.y = state.pan.cy + (ev.clientY - state.pan.sy);
-      applyCam();
-    };
-    const up = () => {
-      state.pan = null;
-      dom.stage.classList.remove('panning');
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', up);
-    };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
+    startPan(e);
   });
+
+  setDragMode(isPhoneLayout() ? 'hand' : 'select');
+  for (const b of document.querySelectorAll('[data-drag-mode]')) {
+    b.addEventListener('click', () => setDragMode(b.dataset.dragMode));
+  }
 
   // Picked files land where the tool was clicked (several at once lay out in a grid).
   const onPicked = (input, key) =>

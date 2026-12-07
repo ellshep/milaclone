@@ -115,3 +115,80 @@ test('F7.3: a due date set in Quick notes shows on the canvas card, with the tas
   await expect(meta.locator('.ttag')).toHaveText('#money');
   expect((await saved(page, id))[0].due).toBe('2030-08-07');
 });
+
+test('#255: Backspace in an emptied task removes it, moves the caret up and never trashes the card', async ({
+  page,
+}) => {
+  const id = await freshCanvas(page);
+  await todo(page, id, [t('a', 'Milk'), t('b', 'Eggs'), t('c', 'Bread')]);
+  await editTask(page, 2);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  const p = patched(page);
+  await page.keyboard.press('Backspace'); // the empty row goes
+  await p;
+  await expect(page.locator('.task .txt')).toHaveCount(2);
+  const above = page.locator('.task .txt').nth(1);
+  await expect(above).toBeFocused();
+  expect(await above.evaluate(f => [f.selectionStart, f.value.length])).toEqual([4, 4]);
+  await page.keyboard.press('Backspace'); // edits the row above
+  await expect(above).toHaveValue('Egg');
+  await page.waitForTimeout(500);
+  await expect(page.locator('.item.type-todo')).toHaveCount(1);
+  expect((await page.request.get('/api/canvas/' + id).then(r => r.json())).items).toHaveLength(1);
+  await expect.poll(async () => (await saved(page, id)).map(x => x.text)).toEqual(['Milk', 'Egg']);
+
+  // The first row hands the caret to the new first row's start.
+  await editTask(page, 0);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  const first = page.locator('.task .txt').first();
+  await expect(first).toHaveValue('Egg');
+  await expect(first).toBeFocused();
+  expect(await first.evaluate(f => f.selectionStart)).toBe(0);
+});
+
+test('#256: editing a scrolled tall to-do on desktop never moves the board', async ({ page }) => {
+  const id = await freshCanvas(page);
+  await todo(
+    page,
+    id,
+    Array.from({ length: 30 }, (_, i) => t('r' + i, 'Row ' + i))
+  );
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, 500);
+  const cam = () => page.locator('#world').evaluate(w => w.style.transform);
+  await expect.poll(cam).toContain('-440px');
+  const before = await cam();
+  const row = page.locator('.task .txt').nth(18);
+  const box = await row.boundingBox();
+  await page.mouse.click(box.x + 30, box.y + 6); // selects and edits the card
+  await expect(page.locator('.item.type-todo')).toHaveClass(/editing/);
+  await expect(page.locator('.ttitle')).toBeFocused(); // the first click's edit focuses the title a frame later
+  await page.mouse.click(box.x + 30, box.y + 6);
+  await expect(row).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Enter');
+  await expect(page.locator('.task .txt')).toHaveCount(35);
+  expect(await cam()).toBe(before);
+});
+
+test('#257: a task row reads checkbox, text, × then the drag grip at the right end', async ({ page }) => {
+  const id = await freshCanvas(page);
+  await todo(page, id, [t('a', 'Book train', { indent: 0 }), t('b', 'Pack', { indent: 1 })]);
+  for (const n of [0, 1]) {
+    const row = page.locator('.task').nth(n);
+    await row.hover();
+    const x = async sel => (await row.locator(sel).boundingBox()).x;
+    const [cb, txt, del, grip] = [
+      await x('input[type="checkbox"]'),
+      await x('.txt'),
+      await x('.del'),
+      await x('.grip'),
+    ];
+    expect(cb).toBeLessThan(txt);
+    expect(txt).toBeLessThan(del);
+    expect(del).toBeLessThan(grip);
+    expect(await row.evaluate(r => r.lastElementChild.className)).toBe('grip');
+  }
+});

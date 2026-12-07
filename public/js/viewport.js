@@ -82,12 +82,33 @@ export function revealOffset(card, area) {
   };
 }
 
-// The board is a transformed layer the browser can't scroll, so a card being
-// edited behind the phone keyboard, header or footer is panned into the room
-// they leave. Zoom never changes.
+// The phone layout: the media query the phone chrome in style.css uses.
+export const isPhoneLayout = () => !!window.matchMedia?.('(max-width: 768px)').matches;
+
+// What the person is typing into inside `card`: the caret of a rich body, else
+// the focused field. Null while nothing in the card has the focus yet.
+function typingRect(card) {
+  const ae = document.activeElement;
+  if (!ae || !card.contains(ae)) return null;
+  const ed = ae.closest('[data-rich]')?.editor;
+  if (ed) {
+    try {
+      return ed.view.coordsAtPos(ed.state.selection.head);
+    } catch {} // a position TipTap can't measure: fall back to the field
+  }
+  return ae.getBoundingClientRect();
+}
+
+// The board is a transformed layer the browser can't scroll, so on the phone the
+// card being edited is panned into the room the keyboard, header and footer leave:
+// all of it when it fits, else just the field being typed in (lining up a long
+// list's top would hide the row).
+// On desktop the board never moves by itself (#256). Zoom never changes.
 export function revealEditing() {
+  if (!isPhoneLayout()) return;
   const card = state.editingId && elMap.get(state.editingId);
-  if (!card) return;
+  const target = card && typingRect(card);
+  if (!target) return;
   const s = dom.stage.getBoundingClientRect();
   const vv = window.visualViewport;
   const area = vv
@@ -103,7 +124,10 @@ export function revealEditing() {
   const footer = document.getElementById('mfooter')?.getBoundingClientRect();
   if (header?.height) area.top = Math.max(area.top, header.bottom);
   if (footer?.height) area.bottom = Math.min(area.bottom, footer.top);
-  const { dx, dy } = revealOffset(card.getBoundingClientRect(), area);
+  // A card that fits is shown whole; a taller one (a long list) shows the field.
+  const box = card.getBoundingClientRect();
+  const fits = box.bottom - box.top <= area.bottom - area.top && box.right - box.left <= area.right - area.left;
+  const { dx, dy } = revealOffset(fits ? box : target, area);
   if (!dx && !dy) return;
   state.cam.x += dx;
   state.cam.y += dy;
@@ -131,6 +155,36 @@ export function chromeOffset(layoutHeight, vv) {
     tyBottom: vv.offsetTop + vv.height - layoutHeight,
     keyboard,
   };
+}
+
+// Pans the board with the pointer from `e` until it lifts. A press that moves
+// less than 4 px is a tap: `onTap(upEvent)` runs instead. A second finger
+// (pinch) takes over the camera and ends the pan.
+export function startPan(e, onTap) {
+  const pan = { sx: e.clientX, sy: e.clientY, cx: state.cam.x, cy: state.cam.y, moved: false };
+  state.pan = pan;
+  dom.stage.classList.add('panning');
+  const move = ev => {
+    if (state.pinching || state.pan !== pan) return;
+    const dx = ev.clientX - pan.sx,
+      dy = ev.clientY - pan.sy;
+    if (!pan.moved && Math.hypot(dx, dy) < 4) return;
+    pan.moved = true;
+    state.cam.x = pan.cx + dx;
+    state.cam.y = pan.cy + dy;
+    applyCam();
+  };
+  const up = ev => {
+    if (state.pan === pan) state.pan = null;
+    dom.stage.classList.remove('panning');
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', up);
+    if (!pan.moved && ev.type === 'pointerup' && !state.pinching) onTap?.(ev);
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', up);
 }
 
 // Two-finger pinch zoom for touch screens. Keeps the world point under the
@@ -209,4 +263,9 @@ export function initViewport() {
   );
 
   initPinch();
+  // An edit's field takes the focus after the edit starts (and a new to-do row
+  // takes it after Enter): reveal it then. The keyboard's resize re-runs it (mobile.js).
+  document.addEventListener('focusin', e => {
+    if (state.editingId && elMap.get(state.editingId)?.contains(e.target)) revealEditing();
+  });
 }

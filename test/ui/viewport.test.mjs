@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import {
   applyCam,
   screenToWorld,
@@ -143,39 +143,111 @@ describe('viewport', () => {
     });
   });
 
-  it('revealEditing pans the camera so the card being edited sits inside the stage', () => {
-    const card = document.createElement('div');
-    card.getBoundingClientRect = () => ({ left: 100, top: 700, right: 260, bottom: 820, width: 160, height: 120 });
-    elMap.set('e', card);
-    state.editingId = 'e';
-    state.cam = { x: 5, y: 6, scale: 1.5 };
-    revealEditing(); // stage is 800×600 at (10, 20): bottom edge 620
-    expect(state.cam).toEqual({ x: 5, y: 6 - 200, scale: 1.5 });
-    card.getBoundingClientRect = () => ({ left: 100, top: 300, right: 260, bottom: 420, width: 160, height: 120 });
-    revealEditing();
-    expect(state.cam.y).toBe(-194);
-    state.editingId = null;
-    elMap.clear();
-  });
+  // #256: only the phone layout pans, and only to the field being typed in.
+  describe('revealEditing', () => {
+    let card, field;
+    const rect = (left, top, right, bottom) => ({
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    });
+    const phone = on => (window.matchMedia = q => ({ matches: on && q === '(max-width: 768px)' }));
+    beforeEach(() => {
+      phone(true);
+      card = document.createElement('div');
+      field = document.createElement('textarea');
+      card.appendChild(field);
+      document.body.appendChild(card);
+      elMap.set('e', card);
+      state.editingId = 'e';
+      card.getBoundingClientRect = () => rect(100, 300, 260, 2000); // a long list
+    });
+    afterEach(() => {
+      card.remove();
+      delete window.matchMedia;
+      state.editingId = null;
+      elMap.clear();
+    });
 
-  it('revealEditing keeps the card between the phone header and the footer lifted over the keyboard', () => {
-    const card = document.createElement('div');
-    card.getBoundingClientRect = () => ({ left: 100, top: 420, right: 260, bottom: 540, width: 160, height: 120 });
-    elMap.set('e', card);
-    state.editingId = 'e';
-    const box = (id, top, bottom) =>
-      (document.getElementById(id).getBoundingClientRect = () => ({ top, bottom, height: bottom - top }));
-    box('mheader', 0, 110);
-    box('mfooter', 422, 508); // an 86 px tray resting on the keyboard's bar, whose top is at 508
-    window.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 390, height: 508 };
-    state.cam = { x: 0, y: 0, scale: 1 };
-    revealEditing();
-    expect(state.cam.y).toBe(422 - 540);
-    delete window.visualViewport;
-    delete document.getElementById('mheader').getBoundingClientRect;
-    delete document.getElementById('mfooter').getBoundingClientRect;
-    state.editingId = null;
-    elMap.clear();
+    it('pans just enough to show the focused field, not the top of a tall card', () => {
+      field.getBoundingClientRect = () => rect(100, 700, 260, 724);
+      field.focus();
+      state.cam = { x: 5, y: 6, scale: 1.5 };
+      revealEditing(); // stage is 800×600 at (10, 20): bottom edge 620
+      expect(state.cam).toEqual({ x: 5, y: 6 - 104, scale: 1.5 });
+      field.getBoundingClientRect = () => rect(100, 300, 260, 324);
+      revealEditing();
+      expect(state.cam.y).toBe(-98);
+    });
+
+    it('shows a card that fits whole, as when renaming a board half behind the footer', () => {
+      card.getBoundingClientRect = () => rect(100, 560, 260, 700);
+      field.getBoundingClientRect = () => rect(100, 570, 260, 590);
+      state.cam = { x: 0, y: 0, scale: 1 };
+      field.focus();
+      expect(state.cam.y).toBe(620 - 700);
+    });
+
+    it('does nothing on desktop, or before a field in the card has the focus', () => {
+      field.getBoundingClientRect = () => rect(100, 700, 260, 724);
+      state.cam = { x: 0, y: 0, scale: 1 };
+      revealEditing(); // nothing focused yet
+      phone(false);
+      field.focus();
+      revealEditing();
+      expect(state.cam).toEqual({ x: 0, y: 0, scale: 1 });
+    });
+
+    it('follows the caret of a rich body, falling back to the field if TipTap cannot measure it', () => {
+      const rich = document.createElement('div');
+      rich.setAttribute('data-rich', '');
+      rich.tabIndex = 0;
+      card.appendChild(rich);
+      rich.getBoundingClientRect = () => rect(100, 650, 260, 900);
+      let head = 7;
+      rich.editor = {
+        state: { selection: { head: 7 } },
+        view: {
+          coordsAtPos: pos => {
+            if (pos !== head) throw new Error('no such position');
+            return rect(120, 640, 121, 660);
+          },
+        },
+      };
+      rich.focus();
+      state.cam = { x: 0, y: 0, scale: 1 };
+      revealEditing();
+      expect(state.cam.y).toBe(620 - 660);
+      head = 0;
+      state.cam.y = 0;
+      revealEditing(); // brings the whole field in instead
+      expect(state.cam.y).toBe(620 - 900);
+    });
+
+    it('runs when a field in the card being edited takes the focus', () => {
+      field.getBoundingClientRect = () => rect(100, 700, 260, 724);
+      state.cam = { x: 0, y: 0, scale: 1 };
+      field.focus(); // focusin, wired by initViewport
+      expect(state.cam.y).toBe(-104);
+    });
+
+    it('keeps the field between the phone header and the footer lifted over the keyboard', () => {
+      field.getBoundingClientRect = () => rect(100, 500, 260, 540);
+      const box = (id, top, bottom) =>
+        (document.getElementById(id).getBoundingClientRect = () => ({ top, bottom, height: bottom - top }));
+      box('mheader', 0, 110);
+      box('mfooter', 422, 508); // an 86 px tray resting on the keyboard's bar, whose top is at 508
+      window.visualViewport = { offsetLeft: 0, offsetTop: 0, width: 390, height: 508 };
+      state.cam = { x: 0, y: 0, scale: 1 };
+      field.focus();
+      expect(state.cam.y).toBe(422 - 540);
+      delete window.visualViewport;
+      delete document.getElementById('mheader').getBoundingClientRect;
+      delete document.getElementById('mfooter').getBoundingClientRect;
+    });
   });
 
   // #179: the phone footer sits wholly above the keyboard and iOS's accessory bar.
