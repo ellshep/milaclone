@@ -573,7 +573,11 @@ textarea {
 :where(#stage:not(.armed, .panning) #world) > .item {
   cursor: grab;
 }
-.item.dragging {
+.item.lifted {
+  transform: scale(1.03); /* a long-press lifted it: it follows the finger now */
+}
+.item.dragging,
+.item.lifted {
   box-shadow: var(--card-shadow-hover);
   cursor: grabbing;
   z-index: 9999 !important;

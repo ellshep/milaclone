@@ -348,3 +348,39 @@ test('Hand mode pans from a card; the footer toggle switches to Select, where a 
   await touchDrag(page, { x: right, y: boxes[0].y - 10 }, { x: boxes[0].x - 5, y: bottom });
   await expect(page.locator('#world .item.selected')).toHaveCount(2);
 });
+
+// #260: a card moves only after a long-press, so a quick swipe from a card can't fling it.
+test('a quick drag from a card never moves it; a long-press then a drag does', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const a = await page.evaluate(
+    b =>
+      fetch('/api/item', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(b),
+      }).then(r => r.json()),
+    { canvasId, type: 'file', x: 20, y: 120, data: { name: 'a.pdf' } }
+  );
+  await page.goto('/#' + canvasId);
+  const card = page.locator(`.item[data-id="${a.id}"]`);
+  await expect(card).toBeVisible();
+  const where = async () => {
+    const it = (await (await page.request.get('/api/canvas/' + canvasId)).json()).items[0];
+    return [it.x, it.y];
+  };
+  await tap(page.locator('#mDragMode')); // Select: a quick drag would draw a selection box
+  let box = await card.boundingBox();
+  await touchDrag(page, { x: box.x + 20, y: box.y + 20 }, { x: box.x + 80, y: box.y + 100 });
+  await page.waitForTimeout(300);
+  expect(await where()).toEqual([20, 120]);
+  expect((await card.boundingBox()).y).toBe(box.y);
+
+  box = await card.boundingBox();
+  const saved = page.waitForResponse(r => r.url().includes('/api/item') && r.request().method() === 'PATCH');
+  await touchDrag(page, { x: box.x + 20, y: box.y + 20 }, { x: box.x + 60, y: box.y + 100 }, { hold: 500 });
+  await saved;
+  const [x, y] = await where();
+  expect(x).toBeGreaterThan(40);
+  expect(y).toBeGreaterThan(180);
+  await expect(card).not.toHaveClass(/lifted|dragging/);
+});

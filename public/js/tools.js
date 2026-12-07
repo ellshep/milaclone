@@ -71,7 +71,7 @@ function linePoints(el) {
 // current selection). The selection updates live while dragging. Card rects are
 // measured once (nothing moves mid-box), and the stage captures the pointer so a
 // release outside the window still ends the box.
-function startMarquee(e) {
+export function startMarquee(e) {
   const base = e.shiftKey ? [...state.selection] : [];
   if (!e.shiftKey) deselect();
   const box = document.createElement('div');

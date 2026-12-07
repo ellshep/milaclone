@@ -8,6 +8,8 @@ import { select, enterEdit, toggleSelect, selectedItems } from './editing.js';
 import { render } from './cards.js';
 import { sendUp, sendInto } from './clipboard.js';
 import { isPin } from './pins.js';
+import { startMarquee } from './tools.js';
+import { closeCtx } from './menus.js';
 
 // Dragging cards (free-move + in/out of columns, several at once) and resizing.
 // Dropping onto a breadcrumb above this board moves the cards up to that board;
@@ -30,15 +32,64 @@ export function onItemPointerDown(e, it, el) {
     toggleSelect(it.id);
     return;
   }
+  // A tap selects the card (and edits it) as a click would.
+  const tap = ev => {
+    select(it.id);
+    if (it.type !== 'board') maybeEdit(el, ev);
+  };
+  if (e.pointerType === 'touch') return holdToDrag(e, it, el, tap);
   if (state.dragMode === 'hand') {
-    // Hand mode: dragging a card pans the board; a tap selects (and edits) it as a click would.
+    // Hand mode: dragging a card pans the board.
     e.preventDefault();
-    startPan(e, ev => {
-      select(it.id);
-      if (it.type !== 'board') maybeEdit(el, ev);
-    });
+    startPan(e, tap);
     return;
   }
+  startCardDrag(e, it, el);
+}
+
+const HOLD_MS = 400; // a finger rests this long on a card to lift it
+const HOLD_SLOP = 8; // px it may wander meanwhile
+
+// On a touch screen a card moves only after a long-press, so a quick swipe that
+// starts on a card can't fling it off-screen (#260). Until the hold completes
+// the finger belongs to the drag mode: Hand pans, Select draws a selection box.
+// A locked card never lifts.
+function holdToDrag(e, it, el, tap) {
+  const sx = e.clientX,
+    sy = e.clientY;
+  const finish = () => {
+    clearTimeout(timer);
+    document.removeEventListener('pointermove', move);
+    document.removeEventListener('pointerup', up);
+    document.removeEventListener('pointercancel', up);
+  };
+  const timer = isLocked(it)
+    ? null
+    : setTimeout(() => {
+        finish();
+        if (state.pinching) return;
+        el.classList.add('lifted');
+        startCardDrag(e, it, el);
+      }, HOLD_MS);
+  const move = ev => {
+    if (ev.pointerId !== e.pointerId || Math.hypot(ev.clientX - sx, ev.clientY - sy) < HOLD_SLOP) return;
+    finish();
+    if (state.pinching) return;
+    if (state.dragMode === 'hand') startPan(e);
+    else startMarquee(e);
+  };
+  const up = ev => {
+    if (ev.pointerId !== e.pointerId) return;
+    finish();
+    if (ev.type === 'pointerup' && !state.pinching) tap(ev);
+  };
+  document.addEventListener('pointermove', move);
+  document.addEventListener('pointerup', up);
+  document.addEventListener('pointercancel', up);
+}
+
+// Moves the card (and the rest of a multi-selection) with the pointer from `e`.
+function startCardDrag(e, it, el) {
   // Pressing a card that's part of a multi-selection keeps the group for a drag;
   // a plain click (no move) narrows the selection to this card on release.
   const inGroup = state.selection.has(it.id) && state.selection.size > 1;
@@ -68,6 +119,7 @@ export function onItemPointerDown(e, it, el) {
     if (!moved) {
       moved = true;
       state.drag.moved = true;
+      closeCtx(); // a phone's long-press may have opened the card menu: the drag wins
       el.classList.add('dragging');
       // Dragging raises the cards above everything else, keeping their own order.
       let z = zRange(state.view.items)[1];
@@ -100,7 +152,7 @@ export function onItemPointerDown(e, it, el) {
     el.releasePointerCapture(e.pointerId);
     document.removeEventListener('pointermove', move);
     document.removeEventListener('pointerup', up);
-    el.classList.remove('dragging');
+    el.classList.remove('dragging', 'lifted');
     if (!moved) {
       if (inGroup) select(it.id);
       if (it.type !== 'board') maybeEdit(el, ev);
