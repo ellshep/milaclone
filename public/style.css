@@ -946,9 +946,8 @@ textarea {
   position: relative;
 }
 .task .grip {
-  position: absolute;
-  left: calc(var(--indent, 0) * 20px - 16px);
-  top: 4px;
+  flex: 0 0 auto;
+  margin: 3px 0 0 -5px; /* sits close to the × on its left */
   display: grid;
   color: var(--ink-faint);
   opacity: 0;
@@ -1031,6 +1030,7 @@ textarea {
   text-decoration: line-through;
 }
 .task .del {
+  flex: 0 0 auto;
   opacity: 0;
   border: none;
   background: none;

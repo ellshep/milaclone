@@ -4,9 +4,9 @@ import { lucideEl, refreshIcons, autoGrow, rid, dueInfo, clampIndents } from './
 import { enterEdit, saveData, trackTasks } from './editing.js';
 
 // The to-do card: a title and a list of tasks, each with a checkbox, a text
-// field, a drag grip and Quick notes' due date and tags (read-only here). Enter
-// adds a task below, Tab nests it, Backspace on an empty task removes it
-// and moves the caret to the task above.
+// field, a × button, a drag grip at the right end and Quick notes' due date and
+// tags (read-only here). Enter adds a task below, Tab nests it, Backspace on an
+// empty task removes it and moves the caret to the task above.
 // `makeField` is cards.js's inert-until-editing field builder.
 
 const MAX_INDENT = 4;
@@ -131,10 +131,11 @@ export function buildTodo(el, it, makeField) {
         }
         body.appendChild(meta);
       }
-      row.appendChild(grip);
+      // checkbox · text · × · grip: the grip stays clear of the checkbox (#257).
       row.appendChild(cb);
       row.appendChild(body);
       row.appendChild(del);
+      row.appendChild(grip);
       list.appendChild(row);
       requestAnimationFrame(() => autoGrow(tx));
     });

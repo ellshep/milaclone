@@ -165,9 +165,30 @@ test('#256: editing a scrolled tall to-do on desktop never moves the board', asy
   const box = await row.boundingBox();
   await page.mouse.click(box.x + 30, box.y + 6); // selects and edits the card
   await expect(page.locator('.item.type-todo')).toHaveClass(/editing/);
+  await expect(page.locator('.ttitle')).toBeFocused(); // the first click's edit focuses the title a frame later
   await page.mouse.click(box.x + 30, box.y + 6);
   await expect(row).toBeFocused();
   for (let i = 0; i < 5; i++) await page.keyboard.press('Enter');
   await expect(page.locator('.task .txt')).toHaveCount(35);
   expect(await cam()).toBe(before);
+});
+
+test('#257: a task row reads checkbox, text, × then the drag grip at the right end', async ({ page }) => {
+  const id = await freshCanvas(page);
+  await todo(page, id, [t('a', 'Book train', { indent: 0 }), t('b', 'Pack', { indent: 1 })]);
+  for (const n of [0, 1]) {
+    const row = page.locator('.task').nth(n);
+    await row.hover();
+    const x = async sel => (await row.locator(sel).boundingBox()).x;
+    const [cb, txt, del, grip] = [
+      await x('input[type="checkbox"]'),
+      await x('.txt'),
+      await x('.del'),
+      await x('.grip'),
+    ];
+    expect(cb).toBeLessThan(txt);
+    expect(txt).toBeLessThan(del);
+    expect(del).toBeLessThan(grip);
+    expect(await row.evaluate(r => r.lastElementChild.className)).toBe('grip');
+  }
 });
