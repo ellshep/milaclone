@@ -115,3 +115,36 @@ test('F7.3: a due date set in Quick notes shows on the canvas card, with the tas
   await expect(meta.locator('.ttag')).toHaveText('#money');
   expect((await saved(page, id))[0].due).toBe('2030-08-07');
 });
+
+test('#255: Backspace in an emptied task removes it, moves the caret up and never trashes the card', async ({
+  page,
+}) => {
+  const id = await freshCanvas(page);
+  await todo(page, id, [t('a', 'Milk'), t('b', 'Eggs'), t('c', 'Bread')]);
+  await editTask(page, 2);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  const p = patched(page);
+  await page.keyboard.press('Backspace'); // the empty row goes
+  await p;
+  await expect(page.locator('.task .txt')).toHaveCount(2);
+  const above = page.locator('.task .txt').nth(1);
+  await expect(above).toBeFocused();
+  expect(await above.evaluate(f => [f.selectionStart, f.value.length])).toEqual([4, 4]);
+  await page.keyboard.press('Backspace'); // edits the row above
+  await expect(above).toHaveValue('Egg');
+  await page.waitForTimeout(500);
+  await expect(page.locator('.item.type-todo')).toHaveCount(1);
+  expect((await page.request.get('/api/canvas/' + id).then(r => r.json())).items).toHaveLength(1);
+  await expect.poll(async () => (await saved(page, id)).map(x => x.text)).toEqual(['Milk', 'Egg']);
+
+  // The first row hands the caret to the new first row's start.
+  await editTask(page, 0);
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Backspace');
+  const first = page.locator('.task .txt').first();
+  await expect(first).toHaveValue('Egg');
+  await expect(first).toBeFocused();
+  expect(await first.evaluate(f => f.selectionStart)).toBe(0);
+});

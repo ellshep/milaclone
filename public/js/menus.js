@@ -98,7 +98,6 @@ export function openCtx(e, it) {
   const parent = state.view.breadcrumb.at(-2); // none on Home
   const trashRow = {
     label: many ? `Move ${state.selection.size} to Trash` : 'Move to Trash',
-    hint: 'Delete',
     danger: true,
     fn: () => deleteSelection(),
   };

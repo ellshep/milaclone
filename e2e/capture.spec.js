@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas } = require('./helpers');
+const { freshCanvas, trashViaMenu } = require('./helpers');
 
 // P2 · Capture: clipboard paste, OS drag-drop, embeds, lightbox, image options,
 // file icons and players.
@@ -225,7 +225,7 @@ test("a file card's Open links an upload but never a javascript: src", async ({ 
 
 // ---- review regressions ----------------------------------------------------
 
-test('clicking an image selects it without editing, so Delete removes it', async ({ page }) => {
+test('clicking an image selects it without editing, so its menu trashes it', async ({ page }) => {
   const canvasId = await freshCanvas(page);
   const img = await api(page, 'POST', '/api/item', { canvasId, type: 'image', data: { src: '/x.png' } });
   await page.reload();
@@ -233,7 +233,7 @@ test('clicking an image selects it without editing, so Delete removes it', async
   await card.click();
   await expect(card).toHaveClass(/selected/);
   await expect(card).not.toHaveClass(/editing/);
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card);
   await expect(card).toHaveCount(0);
 });
 

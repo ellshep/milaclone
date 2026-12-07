@@ -3,7 +3,7 @@
 // P6b: lines between cards (lines.js) and the sketch card.
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas, place, leaveEdit } = require('./helpers');
+const { freshCanvas, place, leaveEdit, trashViaMenu } = require('./helpers');
 
 const items = async (page, canvasId) => (await (await page.request.get('/api/canvas/' + canvasId)).json()).items;
 const post = (page, body) =>
@@ -111,7 +111,7 @@ test('F6.1: a line can run between free points, and is selected and deleted like
   await expect(page.locator('#lines .line.selected')).toHaveCount(0);
   await page.locator('#lines .line-hit').dispatchEvent('pointerdown', { button: 0 });
   await expect(page.locator('#lines .line.selected')).toHaveCount(1);
-  await page.keyboard.press('Delete');
+  await trashViaMenu(page.locator('#lines .line-hit'));
   await expect(page.locator('#lines .line')).toHaveCount(0);
   expect((await items(page, id)).filter(i => i.type === 'line')).toHaveLength(0);
 });

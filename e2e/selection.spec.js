@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas } = require('./helpers');
+const { freshCanvas, trashViaMenu } = require('./helpers');
 
 // P3a · Selection set, selection box, group actions, stacking order.
 
@@ -141,7 +141,7 @@ test('F3.2 deleting a selection is undone in one go; cmd+A selects everything', 
   await page.keyboard.press('ControlOrMeta+a');
   expect(await selectedCount(page)).toBe(3);
 
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card(cards[0]));
   await expect(page.locator('#world .item')).toHaveCount(0);
   await expect(page.locator('#toast')).toContainText('Moved 3 cards to trash');
   await page.locator('#toast .toast-action').click();
@@ -217,9 +217,9 @@ test('Lock Position on a multi-selection locks every selected card', async ({ pa
 test('cmd+Z after restoring the latest delete from the Trash sheet undoes the one before', async ({ page }) => {
   const { cards, card } = await threeCards(page);
   await card(cards[0]).click();
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card(cards[0]));
   await card(cards[1]).click();
-  await page.keyboard.press('Delete');
+  await trashViaMenu(card(cards[1]));
   await page.click('#trashBtn');
   await page.locator(`#trashList li[data-id="${cards[1].id}"] .trash-restore`).click();
   await expect(card(cards[1])).toBeVisible();

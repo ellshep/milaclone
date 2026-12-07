@@ -39,4 +39,12 @@ async function leaveEdit(page) {
   await expect(page.locator('.item.editing')).toHaveCount(0);
 }
 
-module.exports = { freshCanvas, place, leaveEdit };
+// No key trashes a card (#255): this goes through the card's (or line's) context menu,
+// which acts on the whole selection when the card is part of it.
+async function trashViaMenu(target) {
+  const page = target.page();
+  await target.dispatchEvent('contextmenu', { button: 2 });
+  await page.locator('#ctxmenu .ctx-item', { hasText: /to Trash$/ }).click();
+}
+
+module.exports = { freshCanvas, place, leaveEdit, trashViaMenu };

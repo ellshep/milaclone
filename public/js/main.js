@@ -7,7 +7,6 @@ import { initViewport, zoomBy, zoomToFit, resetZoom } from './viewport.js';
 import {
   deselect,
   renameSelected,
-  deleteSelection,
   exitEdit,
   undoDelete,
   flushAllSaves,
@@ -116,13 +115,10 @@ document.addEventListener('keydown', e => {
     renameSelected();
     return;
   }
-  if ((e.key === 'Delete' || e.key === 'Backspace') && state.selection.size) {
-    e.preventDefault();
-    deleteSelection();
-  }
+  // No key trashes a card: only its trash button, its menu and the board Delete buttons do (#255).
   if (mod && e.key.toLowerCase() === 'a') {
     e.preventDefault();
-    // Not the cards a label filter has dimmed or hidden: Delete must only hit what you see.
+    // Not the cards a label filter has dimmed or hidden: acting on the selection must only hit what you see.
     selectIds(
       state.view.items
         .filter(i => !i.parentItemId && !elMap.get(i.id)?.classList.contains('filtered-out'))

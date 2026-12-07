@@ -1,7 +1,7 @@
 'use strict';
 
 const { test, expect } = require('@playwright/test');
-const { freshCanvas, place, leaveEdit } = require('./helpers');
+const { freshCanvas, place, leaveEdit, trashViaMenu } = require('./helpers');
 
 test('boots to the Home board', async ({ page }) => {
   await page.goto('/');
@@ -71,14 +71,23 @@ test('delete a note via its trash button', async ({ page }) => {
   await expect(page.locator('.item.type-note')).toHaveCount(0);
 });
 
-test('delete a selected board with the Delete key', async ({ page }) => {
+test('#255: Delete and Backspace never trash a selected card; its menu does', async ({ page }) => {
   await freshCanvas(page);
   await place(page, 'board');
-  await expect(page.locator('.item.type-board')).toHaveCount(1);
+  const board = page.locator('.item.type-board');
+  await expect(board).toHaveCount(1);
   await page.keyboard.press('Escape'); // leave edit/selection
   await page.locator('.item.type-board .tile').click(); // select without editing
+  await expect(board).toHaveClass(/selected/);
+  const deletes = [];
+  page.on('request', r => r.method() === 'DELETE' && deletes.push(r.url()));
   await page.keyboard.press('Delete');
-  await expect(page.locator('.item.type-board')).toHaveCount(0);
+  await page.keyboard.press('Backspace');
+  await page.waitForTimeout(300);
+  await expect(board).toHaveCount(1);
+  expect(deletes).toEqual([]);
+  await trashViaMenu(board);
+  await expect(board).toHaveCount(0);
 });
 
 test('todo: add an item and check it off', async ({ page }) => {
