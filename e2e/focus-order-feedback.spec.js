@@ -137,7 +137,7 @@ test('Focus keeps a failed Refresh visible below the order rejection after recov
   await expect(titles).toHaveText([books.text, rent.text]);
 });
 
-// Issue #243: keep genuine Done feedback without guessing which row it belongs to.
+// Issues #243 and #124: use the latest move without guessing which row owns Done feedback.
 for (const move of ['a direct move in a capped snapshot', 'two moves between snapshots']) {
   test(`Focus preserves Done feedback after ${move}`, async ({ page }) => {
     const original = { ...rent, createdAt: Date.parse('2026-10-01T12:00:00Z') };
@@ -147,8 +147,12 @@ for (const move of ['a direct move in a capped snapshot', 'two moves between sna
       listId: 'i_studio',
       listTitle: 'Studio',
       text: 'Pay December rent',
-      movedFrom: direct ? original.listId : 'i_bills',
-      movedAt: Date.parse('2026-12-01T12:00:00Z'),
+      moved: {
+        from: direct ? original.listId : 'i_bills',
+        at: Date.parse('2026-12-01T12:00:00Z'),
+        by: 'api',
+        reason: null,
+      },
     };
     const message = "Couldn't mark it done. Try again.";
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -302,7 +306,12 @@ for (const action of ['reorder', 'Done', 'Done on Rent']) {
       // A task keeps its Done feedback when renamed and moved to another list.
       const updated = committed.map(task =>
         task.id === rent.id
-          ? { ...task, listId: 'i_bills', text: renamed, movedFrom: rent.listId, movedAt: Date.now() }
+          ? {
+              ...task,
+              listId: 'i_bills',
+              text: renamed,
+              moved: { from: rent.listId, at: Date.now(), by: 'api', reason: null },
+            }
           : task
       );
       const refresh = page.getByRole('button', { name: 'Refresh' });

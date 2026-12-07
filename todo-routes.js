@@ -6,7 +6,7 @@
 
 const express = require('express');
 
-const { stmt, rootCanvasId, rowToItem } = require('./db');
+const { stmt, rootCanvasId, rowToItem, boardItemOut } = require('./db');
 const { focusView, markDone, setPlacements, parseLimit, LIMIT_MAX } = require('./focus');
 
 const router = express.Router();
@@ -18,7 +18,7 @@ const router = express.Router();
 router.get('/api/todos', (req, res) => {
   const lists = stmt.todoItems
     .all()
-    .map(rowToItem)
+    .map(row => boardItemOut(rowToItem(row)))
     .map(it => {
       const canvas = stmt.getCanvas.get(it.canvasId);
       return {
