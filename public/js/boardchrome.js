@@ -3,7 +3,7 @@
 import { state } from './state.js';
 import { colorVar, lucideEl, refreshIcons } from './util.js';
 import { deselect, renameSelected, deleteItem } from './editing.js';
-import { openPalette, closePalette } from './menus.js';
+import { openPalette, closePalette, toggleAgentAccess } from './menus.js';
 import { openLabels } from './labels.js';
 import { disarm } from './tools.js';
 
@@ -11,7 +11,8 @@ import { disarm } from './tools.js';
 // the create rail for Color · Icon · Rename · Delete; other cards keep the
 // floating card-tools badge. On a phone any single selected card (lines aside)
 // swaps the footer's tab bar for Color · Labels · More · Done, with Icon and
-// Rename added for a board card (#180).
+// Rename added for a board card (#180). A board card's More sheet also holds
+// Allow/Block Agents, the phone's copy of its card-menu row (A3).
 
 const el = id => document.getElementById(id);
 
@@ -108,11 +109,19 @@ export function initBoardChrome() {
 
   const sheet = el('mBoardSheet');
   el('mfBoardMore').onclick = () => {
+    const board = selectedBoard();
+    const agents = el('mBoardAgents');
+    agents.hidden = !board;
+    if (board) agents.textContent = board._childAgentAccess ? 'Block Agents' : 'Allow Agents';
     sheet.hidden = !sheet.hidden;
   };
   sheet.addEventListener('click', e => {
     const act = e.target.closest('[data-act]');
     if (!act) return;
+    if (act.dataset.act === 'agents') {
+      const board = selectedBoard();
+      if (board) toggleAgentAccess(board);
+    }
     if (act.dataset.act === 'delete') {
       const it = selectedCard();
       if (it) deleteItem(it.id);
