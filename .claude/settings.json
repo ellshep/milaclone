@@ -6,6 +6,5 @@
         "hooks": [{ "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/guard-push.sh" }]
       }
     ]
-  },
-  "enabledPlugins": { "gate-band@ell-mods": true }
+  }
 }
