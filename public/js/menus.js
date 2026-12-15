@@ -228,8 +228,9 @@ export function closeCtx() {
 }
 
 // Whether agents may read the board (docs/agent-addon.md A3): off by default,
-// stored on the child canvas, shown on the card as `_childAgentAccess`.
-async function toggleAgentAccess(board) {
+// stored on the child canvas, shown on the card as `_childAgentAccess`. The
+// phone footer's More sheet (boardchrome.js) offers the same toggle.
+export async function toggleAgentAccess(board) {
   const agentAccess = !board._childAgentAccess;
   const c = await api.patchCanvas(board.data.childCanvasId, { agentAccess });
   if (!c) return;

@@ -278,3 +278,47 @@ test('the phone footer labels a selected note and a board card', async ({ page }
       ])
     );
 });
+
+// A3 on a phone: a board card's More sheet allows and blocks agents, as its card menu does on the desktop.
+test('the phone More sheet allows and blocks agents on a board card', async ({ page }) => {
+  const canvasId = await freshCanvas(page);
+  const post = body =>
+    page.evaluate(
+      b =>
+        fetch('/api/item', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(b),
+        }).then(r => r.json()),
+      body
+    );
+  const note = await post({ canvasId, type: 'note', x: 40, y: 40, data: { body: 'Not a board' } });
+  const board = await post({ canvasId, type: 'board', x: 40, y: 260, data: { title: 'Private' } });
+  const access = async () =>
+    (await (await page.request.get('/api/canvas/' + board.data.childCanvasId)).json()).canvas.agentAccess;
+  await page.goto('/#' + canvasId);
+  const agents = page.locator('#mBoardAgents');
+
+  // Only a board card offers the toggle.
+  await tap(page.locator(`.item[data-id="${note.id}"]`));
+  await tap(page.locator('#mfBoardMore'));
+  await expect(page.locator('#mBoardSheet')).toBeVisible();
+  await expect(agents).toBeHidden();
+  await tap(page.locator('#mfBoardMore'));
+  await tap(page.locator('#mfBoardDone'));
+
+  const tile = page.locator(`.item[data-id="${board.id}"] .tile`);
+  await tap(tile);
+  await tap(page.locator('#mfBoardMore'));
+  await expect(agents).toHaveText('Allow Agents');
+  await tap(agents);
+  await expect(page.getByText('Agents may read this board')).toBeVisible();
+  await expect.poll(access).toBe(true);
+  await expect(page.locator('#mBoardSheet')).toBeHidden();
+
+  await tap(page.locator('#mfBoardMore'));
+  await expect(agents).toHaveText('Block Agents');
+  await tap(agents);
+  await expect(page.getByText('Agents are blocked from this board')).toBeVisible();
+  await expect.poll(access).toBe(false);
+});
