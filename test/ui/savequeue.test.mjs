@@ -41,6 +41,27 @@ it('adopts only server status metadata in place if the displayed tasks agree', (
   expect(task).toEqual(saved);
 });
 
+it('#124 adopts move metadata in place even when a cached task has the old fields', () => {
+  const milk = { id: 'milk', text: 'Buy milk', status: 'done' };
+  const parcel = { id: 'parcel', text: 'Post the parcel', status: 'open' };
+  const move = {
+    from: 'i_inbox',
+    at: Date.parse('2026-11-20T09:30:00Z'),
+    by: 'api',
+    reason: 'Post office closes early',
+  };
+  const saved = [
+    { ...milk, moved: null },
+    { ...parcel, moved: move },
+  ];
+  Object.assign(parcel, { movedFrom: move.from, movedAt: move.at, movedBy: move.by, moveReason: move.reason });
+  const tasks = [milk, parcel];
+  expect(adoptTaskMetadata(tasks, saved)).toBe(true);
+  expect(tasks[0]).toBe(milk);
+  expect(tasks[1]).toBe(parcel);
+  expect(tasks).toEqual(saved);
+});
+
 describe('save queue', () => {
   it('sends every field edited inside the debounce window as one save', async () => {
     const { q, sent } = setup();
@@ -64,6 +85,20 @@ describe('save queue', () => {
     q.edit('a', { tasks: [{ id: 't1', text: 'Soy milk' }] });
     await q.flush('a');
     expect(sent[1].body.baseTasks).toEqual([{ id: 't1', text: 'Oat milk' }]);
+  });
+
+  it('#124 leaves move history out of both task arrays on save without changing local tasks', async () => {
+    const { q, sent } = setup();
+    const parcel = { id: 'parcel', text: 'Post the parcel', status: 'open' };
+    const moved = { from: 'i_inbox', at: Date.parse('2026-11-20T09:30:00Z'), by: 'api', reason: null };
+    const edited = { ...parcel, status: 'done', moved };
+    q.track('a', [{ ...parcel, moved }]);
+    q.edit('a', { tasks: [edited] });
+    await q.flush('a', { keepalive: true });
+    expect(sent).toEqual([
+      { id: 'a', body: { data: { tasks: [{ ...parcel, status: 'done' }] }, baseTasks: [parcel] }, keepalive: true },
+    ]);
+    expect(edited.moved).toEqual(moved);
   });
 
   it('a non-task edit carries no base', async () => {

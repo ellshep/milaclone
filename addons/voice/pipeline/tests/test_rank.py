@@ -151,7 +151,8 @@ LISTS = {"Garden": "i_garden", "Errands": "i_errands"}
 
 
 def test_files_inbox_tasks_into_one_named_filing_list(monkeypatch):
-    tasks = [task("seeds", "rest", inbox=True), task("shears", "rest", inbox=True, movedBy="api"),
+    tasks = [task("seeds", "rest", inbox=True),
+             task("shears", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "api", "reason": None}),
              task("ink", "rest", listId="i_work"), task("bins", "rest", inbox=True),
              task("milk", "rest", inbox=True), task("rake", "rest", inbox=True, listId="i_garden")]
     client = FakeClient(tasks, lists=LISTS)
@@ -167,17 +168,36 @@ def test_files_inbox_tasks_into_one_named_filing_list(monkeypatch):
 
 
 def test_the_schema_asks_filing_only_for_inbox_candidates():
-    tasks = [task("a", "rest", inbox=True), task("b", "rest"), task("c", "rest", inbox=True, movedBy="api"),
-             task("d", "rest", inbox=True, movedBy="ranker")]
-    assert rank.candidates(tasks) == (1, 4)  # sent back through the API: never again
-    schema = rank.build_schema(("Garden",), rank.candidates(tasks))
-    assert schema["properties"]["tasks"] == rank.SCHEMA["properties"]["tasks"]  # ranking answers stay lean
-    filing = schema["properties"]["filing"]["items"]["properties"]
-    assert filing["n"]["enum"] == [1, 4] and filing["list"]["enum"] == ["Garden", None]
-    assert schema["required"] == ["tasks", "filing"]
-    assert rank.build_schema(("Garden",), ()) is rank.SCHEMA
-    many = [task(f"t{i}", "rest", inbox=True) for i in range(rank.FILE_CANDIDATES + 5)]
-    assert len(rank.candidates(many)) == rank.FILE_CANDIDATES
+    # #124: read the mover from the task's last-move group.
+    tasks = [task("Seeds", "rest", inbox=True, moved=None), task("Ink", "rest"),
+             task("Shears", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "api", "reason": None}),
+             task("Compost", "rest", inbox=True, moved={"from": "i_garden", "at": 1795248000000, "by": "ranker", "reason": "Garden stock"})]
+    candidates = rank.candidates(tasks)
+    assert candidates == (1, 4)  # sent back through the API: never again
+    schema = rank.build_schema(("Garden",), candidates)
+    assert "filing" in schema["required"]
+    filing = schema["properties"]["filing"]["items"]
+    fields = filing["properties"]
+    assert set(fields) == set(filing["required"]) == {"n", "list", "reason"}
+    assert fields["n"]["enum"] == [1, 4] and fields["list"]["enum"] == ["Garden", None]
+    for response_schema in (
+        rank.build_schema(("Garden",), ()),
+        rank.build_schema((), candidates),
+        rank.build_schema(),
+    ):
+        assert "filing" not in response_schema["properties"] and "filing" not in response_schema["required"]
+
+
+def test_false_legacy_mover_still_excludes_an_inbox_task_from_filing():
+    # #124: retain the voice ranker's pre-upgrade candidate rule.
+    moved = {"from": "i_errands", "at": 1795248000000, "by": False, "reason": None}
+    tasks = [task("detergent", "rest", inbox=True, moved=moved), task("dish soap", "rest", inbox=True)]
+    assert rank.candidates(tasks) == (2,)
+
+
+def test_only_the_first_40_eligible_inbox_tasks_are_filing_candidates():
+    tasks = [task("ink", "rest")] + [task(f"t{i}", "rest", inbox=True) for i in range(45)]
+    assert rank.candidates(tasks) == tuple(range(2, 42))
 
 
 def test_filing_is_capped_per_night(monkeypatch):
@@ -195,7 +215,6 @@ def test_no_inbox_tasks_means_no_filing(monkeypatch):
     assert rank.run(FAKE, client, "one-tier", complete=complete) == 0
     assert client.list_reads == 0 and client.moves == [[]]
     assert "[Inbox]" not in prompts[0] and "Lists:" not in prompts[0]
-    assert rank.build_schema(()) is rank.SCHEMA
 
 
 def test_dry_run_prints_planned_moves(monkeypatch, capsys):

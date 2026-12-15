@@ -20,6 +20,7 @@ const express = require('express');
 const app = express();
 app.use(require('../routes'));
 const { orderTasks, parseLimit, dayOf } = require('../focus');
+const { stmt, rowToItem, saveItem } = require('../db');
 
 let base;
 let server;
@@ -316,7 +317,7 @@ test('view=digest stops at the three when the rest are neither overdue nor due t
   await json('PUT', '/api/focus/order', { ids: [] });
 });
 
-test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/rank moves them', async () => {
+test('M3.3 nightly filing writes grouped move history (#124) and respects moves back to Inbox', async () => {
   const { rootCanvasId } = (await json('GET', '/api/root')).body;
   const add = title => json('POST', '/api/tasks', { title }, TOKEN);
   const a = (await add('Buy seeds')).body.task;
@@ -326,7 +327,7 @@ test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/
 
   // the focus view marks Inbox rows, so the ranker knows what it may file
   const view = (await json('GET', '/api/focus?limit=all')).body.tasks;
-  assert.equal(view.find(x => x.id === a.id).inbox, true);
+  assert.deepEqual([view.find(x => x.id === a.id).inbox, view.find(x => x.id === a.id).moved], [true, null]);
   assert.equal(
     view.some(x => x.listId === errands.id && x.inbox),
     false
@@ -349,10 +350,8 @@ test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/
   });
   const filed = (await json('GET', '/api/focus?limit=all')).body.tasks.find(x => x.id === a.id);
   assert.equal(filed.listId, errands.id);
-  assert.deepEqual(
-    [filed.movedFrom, filed.movedBy, filed.moveReason, filed.rankScore],
-    [inboxId, 'ranker', 'Garden shopping', 50]
-  );
+  assert.deepEqual([filed.moved.from, filed.moved.by, filed.moved.reason], [inboxId, 'ranker', 'Garden shopping']);
+  assert.equal(filed.rankScore, 50);
 
   // a bad target refuses the whole write: no score, no move
   const before = (await json('GET', '/api/focus?limit=all')).body.tasks.find(x => x.id === b.id);
@@ -372,6 +371,12 @@ test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/
   await json('PATCH', '/api/tasks/' + b.id, { listId: other.id }, TOKEN);
   const fileA = { id: a.id, listId: errands.id, reason: 'x' };
   await json('PATCH', '/api/tasks/' + a.id, { listId: inboxId }, TOKEN); // the owner sends a back
+  const inbox = (await json('GET', '/api/todos')).body.lists.find(l => l.id === inboxId);
+  const edited = await json('PATCH', '/api/item/' + inboxId, {
+    data: { tasks: inbox.tasks.map(task => (task.id === a.id ? { ...task, moved: true } : task)) },
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.data.tasks.find(task => task.id === a.id).moved.by, 'api');
   const stale = await put({ ranks: [], moves: [{ id: b.id, listId: errands.id, reason: 'x' }, fileA] });
   assert.deepEqual(stale.body.movesSkipped, [
     { id: b.id, reason: 'it left the Inbox before the move' },
@@ -380,4 +385,59 @@ test('M3.3 nightly filing: the focus view marks Inbox tasks, and PUT /api/tasks/
   assert.equal(stale.body.moved, 0);
   const now = (await json('GET', '/api/focus?limit=all')).body.tasks;
   assert.deepEqual([now.find(x => x.id === a.id).listId, now.find(x => x.id === b.id).listId], [inboxId, other.id]);
+});
+
+test('#124 nightly filing preserves the server’s decisions and reasons for migrated movers', async () => {
+  const { rootCanvasId } = (await json('GET', '/api/root')).body;
+  const dest = await todo(rootCanvasId, 'Household errands', [], { labels: ['Filing'] });
+  const add = async title => (await json('POST', '/api/tasks', { title }, TOKEN)).body.task;
+  const kettle = await add('Collect the repaired kettle');
+  const detergent = await add('Buy detergent');
+  const inbox = rowToItem(stmt.getItem.get(kettle.listId));
+  // Persisted output of the move migration, not a board request that can set history.
+  const history = { from: dest.id, at: Date.parse('2026-11-20T09:30:00Z'), reason: null };
+  inbox.data.tasks.find(t => t.id === kettle.id).moved = { ...history, by: ['voice', 'manual'] };
+  inbox.data.tasks.find(t => t.id === detergent.id).moved = { ...history, by: false };
+  saveItem(inbox);
+
+  const moves = [kettle, detergent].map(({ id }) => ({ id, listId: dest.id }));
+  const filed = await json('PUT', '/api/tasks/rank', { ranks: [], moves }, TOKEN);
+  assert.equal(filed.status, 200);
+  assert.equal(filed.body.moved, 1);
+  assert.deepEqual(filed.body.movesSkipped, [{ id: kettle.id, reason: 'it was moved back by voice,manual' }]);
+  const lists = (await json('GET', '/api/todos')).body.lists;
+  assert.ok(lists.find(l => l.id === dest.id).tasks.some(t => t.id === detergent.id));
+});
+
+test('#124 client move history on new board tasks cannot skip nightly filing', async () => {
+  const { rootCanvasId } = (await json('GET', '/api/root')).body;
+  const claimedMove = { from: 'i_previous_list', at: Date.now(), by: 'api', reason: 'Returned to Inbox' };
+  const filing = await todo(rootCanvasId, 'Filing', [{ text: 'Spares', moved: claimedMove }], { labels: ['Filing'] });
+  const added = await json('POST', '/api/tasks', { title: 'Buy washers' }, TOKEN);
+  const { listId } = added.body.task;
+  const inbox = (await json('GET', '/api/todos')).body.lists.find(l => l.id === listId);
+  const baseTasks = inbox.tasks;
+  assert.equal(baseTasks.find(task => task.id === added.body.task.id).moved, null);
+  const id = 't_spare_bolts';
+  const saved = await json('PATCH', '/api/item/' + listId, {
+    baseTasks,
+    data: { tasks: [...baseTasks, { id, text: 'Buy spare bolts', moved: claimedMove }] },
+  });
+  assert.equal(saved.status, 200);
+  const savedTask = saved.body.data.tasks.find(task => task.id === id);
+  assert.equal(savedTask.text, 'Buy spare bolts');
+
+  const focus = await json('GET', '/api/tasks?view=focus&limit=all', undefined, TOKEN);
+  const candidate = focus.body.tasks.find(task => task.id === id);
+  assert.equal(candidate.inbox, true);
+  const filed = await json('PUT', '/api/tasks/rank', { ranks: [], moves: [{ id, listId: filing.id }] }, TOKEN);
+  assert.equal(filed.status, 200);
+  assert.deepEqual(
+    { created: filing.data.tasks[0].moved, appended: savedTask.moved, focus: candidate.moved, filed: filed.body.moved },
+    { created: null, appended: null, focus: null, filed: 1 }
+  );
+  const lists = (await json('GET', '/api/todos')).body.lists;
+  const moved = lists.find(l => l.id === filing.id).tasks.find(task => task.id === id).moved;
+  assert.deepEqual([moved.from, moved.by, moved.reason], [listId, 'ranker', null]);
+  assert.ok(Number.isFinite(moved.at));
 });

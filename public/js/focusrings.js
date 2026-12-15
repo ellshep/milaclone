@@ -6,9 +6,9 @@ export function currentDoneRow(row, tasks, tasksTruncated) {
   const exact = matches.find(task => task.listId === row.listId);
   if (exact) return exact;
   const moves = matches.filter(
-    task => Number.isFinite(task.movedAt) && task.movedAt > (row.movedAt ?? 0) && task.createdAt === row.createdAt
+    task => Number.isFinite(task.moved?.at) && task.moved.at > (row.moved?.at ?? 0) && task.createdAt === row.createdAt
   );
-  const direct = moves.filter(task => task.movedFrom === row.listId);
+  const direct = moves.filter(task => task.moved.from === row.listId);
   if (direct.length === 1) return direct[0];
   // When only the most recent hop is known, keep the warning named, not on a guessed row.
   if (tasksTruncated || moves.length) return row;

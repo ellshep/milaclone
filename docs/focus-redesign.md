@@ -37,7 +37,7 @@ mockup and this text disagree, the text wins.
 | R3  | When and why          | `statusAt` (ms) is when the task entered its status; `statusReason` is why (the stale rule's reason). The server stamps `statusAt` whenever a write changes `status`. Not `updatedAt`: an edit or a star must not move it                             |
 | R4  | The owner's ordering  | `place: { band, order }`, band `top` or `bottom`. It replaces `focusOrder`. Only the owner's actions write it                                                                                                                                         |
 | R5  | The ranker's ordering | `rank: { score, reason, at }`. It replaces `rankScore`, `rankReason` and `rankedAt`. `rankNudge` and `RANK_NUDGE` are removed. Only the ranking service writes it                                                                                     |
-| R6  | Moves                 | `moved: { from, at, by, reason }` replaces `movedFrom`, `movedAt`, `movedBy`, `moveReason`                                                                                                                                                            |
+| R6  | Moves                 | A grouped [last-move record](task-api.md#move-history) replaces the flat fields stored on the task                                                                                                                                                    |
 | R7  | Other fields          | Unchanged: `id`, `text`, `starred`, `due`, `tags`, `note`, `noteStyle`, `createdAt`, `indent`, `source`, `importId`                                                                                                                                   |
 | R8  | Focus order           | Four bands, replacing N2's tiers: **due now** (overdue, most overdue first, then due today) → **yours** (`place.band` `top`, by `order`) → **everything else** → **sent to bottom** (`place.band` `bottom`, by `order`)                               |
 | R9  | Everything else       | By `rank.score`, highest first. Unscored tasks follow: due soonest, then starred, then oldest. The model only ever orders this band                                                                                                                   |
@@ -81,7 +81,7 @@ mockup and this text disagree, the text wins.
   - Markdown export writes `- [x]` for completed tasks and `- [ ]` for open
     and stale tasks. Import reads unchecked rows as open.
   - See the [migration tests](../test/taskstatus.test.js) and the [board save
-    tests](../test/api.test.js), which cover concurrent text and status edits.
+    tests](../test/board-tasks.api.test.js), which cover concurrent text and status edits.
 
 ## Not in this plan
 

@@ -12,6 +12,7 @@ const {
   id,
   rootCanvasId,
   rowToItem,
+  boardItemOut,
   saveItem,
   canvasLinkId,
   breadcrumb,
@@ -118,7 +119,7 @@ router.get('/api/canvas/:id', (req, res) => {
         _target: t ? { title: t.title, color: t.color, icon: t.icon || 'layout-grid' } : null,
       });
     }
-    return it;
+    return boardItemOut(it);
   });
   res.json({ canvas: canvasOut(canvas), items, breadcrumb: breadcrumb(canvas.id) });
 });
@@ -190,7 +191,7 @@ router.post('/api/item', (req, res) => {
 
   if (item.type === 'board' && item.data.childCanvasId) Object.assign(item, childFields(item));
 
-  res.json(item);
+  res.json(boardItemOut(item));
 });
 
 router.patch('/api/item/:id', (req, res) => {
@@ -258,7 +259,7 @@ router.patch('/api/item/:id', (req, res) => {
     saveItem(it);
   })();
 
-  res.json(it);
+  res.json(boardItemOut(it));
 });
 
 // Bulk position update (used after multi-select drags / reflows)
@@ -308,7 +309,7 @@ router.post('/api/item/:id/copy', (req, res) => {
   const t = placeTarget(req, res);
   if (!t) return;
   const [newId] = db.transaction(() => copyItemDeep(t.list, t.canvasId))();
-  res.json(rowToItem(stmt.getItem.get(newId)));
+  res.json(boardItemOut(rowToItem(stmt.getItem.get(newId))));
 });
 
 router.post('/api/item/:id/move', (req, res) => {
@@ -316,7 +317,7 @@ router.post('/api/item/:id/move', (req, res) => {
   if (!t) return;
   const ok = db.transaction(() => moveItemDeep(t.list, t.canvasId))();
   if (!ok) return res.status(400).json({ error: 'cannot move a board inside itself' });
-  res.json(rowToItem(stmt.getItem.get(req.params.id)));
+  res.json(boardItemOut(rowToItem(stmt.getItem.get(req.params.id))));
 });
 
 // Copy or move several cards in one transaction: { canvasId, items: [{ id, x, y }] }.
@@ -334,7 +335,8 @@ function batchTarget(req, res) {
   };
 }
 // null for a listed line left behind because one of its cards wasn't copied.
-const itemsReply = (res, ids) => res.json({ items: ids.map(i => stmt.getItem.get(i)).map(r => r && rowToItem(r)) });
+const itemsReply = (res, ids) =>
+  res.json({ items: ids.map(i => stmt.getItem.get(i)).map(r => r && boardItemOut(rowToItem(r))) });
 
 router.post('/api/items/copy', (req, res) => {
   const t = batchTarget(req, res);

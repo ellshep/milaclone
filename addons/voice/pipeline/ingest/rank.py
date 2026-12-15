@@ -13,7 +13,7 @@ leaves the fixed order as it was. There is no stale rule yet (N22).
 
 Nightly filing (M3.3): Inbox tasks among those sent may be filed into the one
 list labelled Filing that clearly fits, at most FILE_CAP a night, with a reason.
-The moves ride in the same PUT (movedBy "ranker"). Only tasks sent for ranking
+The moves ride in the same PUT (moved.by "ranker"). Only tasks sent for ranking
 are considered, so overdue, due-today and hand-placed Inbox tasks never are,
 and at most FILE_CANDIDATES of them. A task whose last move was anyone's but the
 ranker's (sent back to the Inbox through the API, an agent or the owner) is
@@ -120,9 +120,9 @@ def build_schema(lists: tuple[str, ...] = (), candidates: tuple[int, ...] = ()) 
 
 
 def fileable(task: dict) -> bool:
-    """An Inbox task nobody but the ranker has moved: any other move back to the
-    Inbox (the API, an agent, the owner) means it stays. The app checks the same."""
-    return bool(task.get("inbox")) and task.get("movedBy") in (None, "ranker")
+    """An Inbox task with no mover or a ranker move. A non-null legacy mover
+    stays out of the candidate list even if the server treats it as falsey."""
+    return bool(task.get("inbox")) and (task.get("moved") or {}).get("by") in (None, "ranker")
 
 
 def candidates(tasks: list[dict]) -> tuple[int, ...]:

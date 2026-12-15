@@ -66,8 +66,8 @@ const todoCards = () => stmt.todoItems.all().map(rowToItem);
 const tasksOf = card => (Array.isArray(card.data.tasks) ? card.data.tasks : []);
 
 const listView = (task, card) => {
-  const { status, statusAt } = normTask(task);
-  return Object.assign({}, task, { status, statusAt, listId: card.id, listTitle: card.data.title || 'To-do' });
+  const { status, statusAt, moved } = normTask(task);
+  return Object.assign({}, task, { status, statusAt, moved, listId: card.id, listTitle: card.data.title || 'To-do' });
 };
 
 function findTask(taskId) {
@@ -252,12 +252,13 @@ router.put(
         const dest = targetList(cards, m.listId);
         const card = cards.find(c => tasksOf(c).some(t => t.id === m.id));
         const task = card && tasksOf(card).find(t => t.id === m.id);
+        const by = normTask(task).moved?.by;
         const why = !card
           ? 'no list has it any more'
           : card.id !== inbox
             ? 'it left the Inbox before the move'
-            : task.movedBy && task.movedBy !== 'ranker'
-              ? `it was moved back by ${task.movedBy}`
+            : by && by !== 'ranker'
+              ? `it was moved back by ${by}`
               : card === dest
                 ? 'it is in that list already'
                 : null;
@@ -304,10 +305,9 @@ router.patch(
       if (b.moveReason != null && (typeof b.moveReason !== 'string' || b.moveReason.length > MOVE_REASON_MAX)) {
         bad(`moveReason must be a string up to ${MOVE_REASON_MAX} characters`);
       }
-      move = { listId: b.listId, movedBy: cleanSource(b.movedBy, 'movedBy'), moveReason: b.moveReason?.trim() || null };
+      move = { listId: b.listId, by: cleanSource(b.movedBy, 'movedBy'), reason: b.moveReason?.trim() || null };
     }
     if (!Object.keys(patch).length && !status && !move) bad('nothing to update');
-
     const out = db.transaction(() => {
       let dest = null;
       if (move) dest = targetList(todoCards(), move.listId);
@@ -320,14 +320,14 @@ router.patch(
         saveItem(card);
         return { task: listView(task, card) };
       }
-      moveTask(card, dest, task, move.movedBy, move.moveReason);
+      moveTask(card, dest, task, move.by, move.reason);
       saveItem(card);
       saveItem(dest);
       return { task: listView(task, dest), moved: true };
     })();
     if (!out) return res.status(404).json({ error: 'not found' });
     const t = out.task;
-    if (out.moved) log('task.move', { taskId: t.id, from: t.movedFrom, listId: t.listId, by: t.movedBy });
+    if (out.moved) log('task.move', { taskId: t.id, from: t.moved.from, listId: t.listId, by: t.moved.by });
     const fields = Object.keys(patch).concat(status ? ['status'] : []);
     if (fields.length) log('task.update', { taskId: t.id, listId: t.listId, fields });
     res.json({ task: t });

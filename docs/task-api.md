@@ -142,12 +142,11 @@ night after night. Tasks placed by hand (`focusOrder`) are never ranked: their
 ids are skipped, and they lose any nudge.
 
 Optional `moves: [{ id, listId, reason }]` file tasks in the same transaction
-(M3.3): each task goes to the end of `listId` with `movedBy: "ranker"` and the
-reason as `moveReason`. A `listId` that isn't a live to-do list outside
-Templates refuses the whole write. A move is skipped, not refused, when its
-task is gone, is no longer in the Inbox, or was last moved by anyone but the
-ranker (a task sent back to the Inbox stays there). The ranker sends at most 10
-a night.
+(M3.3). Each task goes to the end of `listId` and its `moved` record has
+`by: "ranker"` and the supplied `reason`. A `listId` that isn't a live to-do
+list outside Templates refuses the whole write. The app skips a move if the
+task is gone, is no longer in the Inbox, has a truthy `moved.by` other than
+`"ranker"`, or is already in the destination list.
 
 Returns `{ ranked, skipped, moved, movesSkipped }`: `skipped` is the placed ids
 and ids no list has, `movesSkipped` is `[{ id, reason }]` for the skipped moves.
@@ -164,13 +163,13 @@ when both are sent. Repeating the current `status` preserves `statusAt` and
 `statusReason`.
 
 `listId` moves the task to the end of another to-do list (`400` if it isn't a
-live to-do card, or sits under the Templates board). The move is recorded on the
-task as `movedFrom` (the old list id), `movedAt` (ms), `movedBy` (from the body,
-1–40 characters such as `ranker`, `voice` or `owner`; default `api`, like
-`source`) and `moveReason` (optional, up to 500 characters). Naming the list the
-task is already in moves nothing and leaves the record as it was. A device still holding the
-old list loses any edit it saves to a moved task, by the same rule as a task
-deleted elsewhere (the three-way merge).
+live to-do card, or sits under the Templates board). With `listId`, the
+request accepts `movedBy` (1–40 characters such as `ranker`, `voice` or
+`owner`, defaults to `api` when omitted or empty) and `moveReason` (optional,
+up to 500 characters). The response includes the task's [last move](#move-history).
+Naming the current list leaves the task in place and preserves its move
+record. A device still holding the old list loses any edit it saves to a moved
+task, by the same rule as a task deleted elsewhere (the three-way merge).
 
 ```bash
 curl -sS -X PATCH https://mila.your-tailnet.ts.net/api/tasks/t_abc123 \
@@ -197,14 +196,27 @@ Stored on each task next to the fields the app already uses (`id`, `text`,
 | `rankReason`   | `PUT /api/tasks/rank`     | One-line reason for the score                                          |
 | `rankedAt`     | `PUT /api/tasks/rank`     | When it was last scored (ms)                                           |
 | `importId`     | create (e.g. a migration) | Unique id from another system, for idempotency                         |
-| `movedFrom`    | a move (`PATCH`, ranking) | The list the task was last moved out of                                |
-| `movedAt`      | a move (`PATCH`, ranking) | When it was last moved (ms)                                            |
-| `movedBy`      | a move (`PATCH`, ranking) | Who moved it                                                           |
-| `moveReason`   | a move (`PATCH`, ranking) | Why, if the mover said                                                 |
+| `moved`        | a move (`PATCH`, ranking) | [Last list move](#move-history)                                        |
 
 Stored tasks can omit fields that have a default. For example, a newly
 created open task has no recorded status change and the API returns
 `statusAt: null`.
+
+### Move history
+
+Task responses carry `moved: { from, at, by, reason }` for the most recent list
+move. `from` is the previous to-do card's id, `at` is the time in epoch
+milliseconds, and `by` identifies who moved the task. When a new move's
+reason is omitted or blank, the server records `reason: null`. New moves
+record `by` as text. Migration preserves stored flat move values, including
+older `movedBy` values used by the server and voice ranker to decide whether
+to file a task. Unavailable values are `null`.
+
+Tasks without recorded history return `moved: null`. The same field appears
+on task entries in board and Quick notes responses, including
+`GET /api/focus` and `GET /api/todos`. Copying a to-do card creates tasks
+without move history. Creating or editing a to-do card through the board API
+ignores move history supplied by the client.
 
 ## Logging
 

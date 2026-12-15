@@ -20,7 +20,7 @@ const {
 let n = 0;
 const makeId = () => 'new' + n++;
 
-test('normTask fills every known field and passes unknown ones through', () => {
+test('normTask fills every known field, including moved (#124), and passes unknown ones through', () => {
   assert.deepEqual(normTask({ id: 'a', text: 'Milk', source: 'alexa' }), {
     id: 'a',
     text: 'Milk',
@@ -35,10 +35,7 @@ test('normTask fills every known field and passes unknown ones through', () => {
     noteStyle: {},
     createdAt: null,
     indent: 0,
-    movedFrom: null,
-    movedAt: null,
-    movedBy: null,
-    moveReason: null,
+    moved: null,
   });
   // wrong types fall back to the defaults
   const t = normTask({
@@ -59,6 +56,27 @@ test('normTask fills every known field and passes unknown ones through', () => {
   assert.deepEqual(t.noteStyle, {});
   assert.equal(t.indent, 0);
   assert.equal(normTask(null).text, '');
+});
+
+test('a save from before #124 cannot put the discarded move fields back on a task', () => {
+  const base = [{ id: 't_parcel', text: 'Post the parcel', status: 'open', movedFrom: 'i_inbox' }];
+  const moved = { from: 'i_inbox', at: Date.parse('2026-11-20T09:30:00Z'), by: 'api', reason: null };
+  const stored = [{ id: 't_parcel', text: 'Post the parcel', status: 'open', moved }];
+  const mine = [{ ...base[0], text: 'Post the parcel today', movedBy: null, movedAt: null, moveReason: null }];
+  assert.deepEqual(stampStatus(merge(base, stored, mine), stored, moved.at), [
+    { ...stored[0], text: 'Post the parcel today' },
+  ]);
+});
+
+test('#124 move reads preserve stored values and default only missing fields', () => {
+  const partial = { from: 42, at: '1795248000000', reason: ['Before the trip'], importId: 'move-2026-11-21' };
+  assert.deepEqual(normTask({ moved: partial }).moved, {
+    from: 42,
+    at: '1795248000000',
+    by: null,
+    reason: ['Before the trip'],
+  });
+  assert.equal(normTask({ moved: ['api'] }).moved, null);
 });
 
 test('isBlank is true for placeholder rows and junk', () => {
@@ -109,6 +127,27 @@ test('merge: a real change to a default value still wins', () => {
   const server = [{ id: 'a', text: 'Milk', starred: true }];
   const [t] = merge(base, server, [{ id: 'a', text: 'Milk', starred: false }]);
   assert.equal(t.starred, false);
+});
+
+test('#124 move normalization leaves a non-todo checklist field alone', () => {
+  const base = [{ id: 'a', text: 'Milk', moved: false }];
+  const server = [{ ...base[0], text: 'Oat milk' }];
+  const mine = [{ ...base[0], moved: true }];
+  assert.deepEqual(merge(base, server, mine, false), [{ ...server[0], moved: true }]);
+});
+
+test('#124 a checklist edit with legacy null defaults preserves concurrent field edits', () => {
+  const task = { id: 't_inspect', text: 'Inspect the shed' };
+  const stored = { ...task, movedFrom: 'i_yard', movedAt: 1795248000000, movedBy: 'api', moveReason: 'Reviewed' };
+  const edited = {
+    ...task,
+    text: 'Inspect the garden shed',
+    movedFrom: null,
+    movedAt: null,
+    movedBy: null,
+    moveReason: null,
+  };
+  assert.deepEqual(merge([task], [stored], [edited], false), [{ ...stored, text: 'Inspect the garden shed' }]);
 });
 
 test('merge: adds and deletes on both sides survive, unknown fields are kept', () => {

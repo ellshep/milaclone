@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const Database = require('better-sqlite3');
-const { STATUSES, withIds } = require('./tasklist');
+const { STATUSES, normMove, upgradeTaskMove, withIds } = require('./tasklist');
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'board.db');
@@ -142,6 +142,15 @@ function rowToItem(row) {
     }
   }
   return { ...row, data };
+}
+
+// Board replies default to null without adding move history to storage.
+function boardItemOut(item) {
+  if (item.type !== 'todo' || !Array.isArray(item.data?.tasks)) return item;
+  const tasks = item.data.tasks.map(t =>
+    t && typeof t === 'object' && !Array.isArray(t) ? { ...t, moved: normMove(t.moved) } : t
+  );
+  return { ...item, data: { ...item.data, tasks } };
 }
 
 // The write half of `rowToItem`: stores an item whose `data` is an object.
@@ -321,14 +330,20 @@ function toRich(data) {
 
 // A boot migration: rewrites each row's data with `fix` in one transaction, after
 // a backup copy of the database (board.pre-<name>-<time>.db). Returns the backup
-// path, or null when there are no rows (nothing to do, no backup).
-function migrateRows(name, rows, fix) {
-  if (!rows.length) return null;
+// path, or null with no rows. If supplied, record the completion marker in the
+// same transaction as the rewrites, or without a backup when no rows need one.
+function migrateRows(name, rows, fix, marker) {
+  if (!rows.length) {
+    if (marker) stmt.setMeta.run(marker, '1');
+    return null;
+  }
   const backup = path.join(DATA_DIR, `board.pre-${name}-${Date.now()}.db`);
   db.prepare('VACUUM INTO ?').run(backup); // consistent snapshot, synchronous (unlike db.backup())
   const update = db.prepare('UPDATE items SET data = ? WHERE id = ?');
   db.transaction(() => {
+    if (marker && stmt.getMeta.get(marker)) return;
     for (const r of rows) update.run(JSON.stringify(fix(JSON.parse(r.data || '{}'))), r.id);
+    if (marker) stmt.setMeta.run(marker, '1');
   })();
   return backup;
 }
@@ -370,6 +385,25 @@ function migrateTaskStatus() {
   }));
 }
 migrateTaskStatus();
+
+// Group the last move on all to-do cards, including cards in Trash (#124).
+// On first upgrade an imported group is not a move recorded by the old app.
+// After the upgrade, groups written by this app must survive every restart.
+function migrateTaskMoves() {
+  const marker = 'migrated:taskMoves';
+  if (stmt.getMeta.get(marker)) return;
+  const rows = db
+    .prepare(
+      `SELECT id, data FROM items WHERE type = 'todo' AND json_type(data, '$.tasks') = 'array'
+        AND EXISTS (SELECT 1 FROM json_each(items.data, '$.tasks') AS t WHERE t.type = 'object'
+          AND (json_type(t.value, '$.movedFrom') IS NOT NULL OR json_type(t.value, '$.movedAt') IS NOT NULL
+            OR json_type(t.value, '$.movedBy') IS NOT NULL OR json_type(t.value, '$.moveReason') IS NOT NULL
+            OR json_type(t.value, '$.moved') <> 'null'))`
+    )
+    .all();
+  return migrateRows('moves', rows, data => ({ ...data, tasks: data.tasks.map(upgradeTaskMove) }), marker);
+}
+migrateTaskMoves();
 
 // Older rows (imports, early canvas cards, copied cards) can hold tasks with no
 // id, or an id another task also has, in the same list or another card. The
@@ -435,6 +469,7 @@ module.exports = {
   id,
   rootCanvasId,
   rowToItem,
+  boardItemOut,
   saveItem,
   canvasLinkId,
   breadcrumb,
