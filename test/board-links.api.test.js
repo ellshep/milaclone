@@ -190,6 +190,7 @@ test('board metadata edits require a live saved child', async () => {
     const data = { childCanvasId, title: null, icon: null };
     const broken = { ...row, data: JSON.stringify(data) };
     stmt.updateItem.run(broken);
+    assert.equal((await readCard(board))._childCount, 0);
 
     for (const edit of [
       { data: { title: 'Updated locations' } },

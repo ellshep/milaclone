@@ -12,7 +12,18 @@
 
 const crypto = require('crypto');
 const express = require('express');
-const { db, stmt, id, rootCanvasId, rowToItem, saveItem, breadcrumb, inboxCard, INBOX_KEY } = require('./db');
+const {
+  db,
+  stmt,
+  id,
+  rootCanvasId,
+  rowToItem,
+  saveItem,
+  breadcrumb,
+  canvasLinkId,
+  inboxCard,
+  INBOX_KEY,
+} = require('./db');
 const { STATUSES, normTask, isBlank, isOpen, newTask, moveTask, setStatus, applyRanks } = require('./tasklist');
 const { focusView, digestView, parseLimit, inTemplates, hasLabel, LIMIT_MAX } = require('./focus');
 const {
@@ -46,6 +57,97 @@ function auth(req, res, next) {
     return res.status(401).json({ error: 'unauthorized' });
   }
   next();
+}
+
+const filingLogKey = 'filingLogItemId';
+const filingBoardKey = 'filingLogCanvasId';
+const dedicatedFilingBoardKey = 'dedicatedFilingLogCanvasId';
+const filingBoardId = () => stmt.getMeta.get(filingBoardKey)?.value;
+const filingLogId = () => stmt.getMeta.get(filingLogKey)?.value;
+const trackedFilingLog = db.prepare("SELECT id, canvasId, trashedBy FROM items WHERE id = ? AND type = 'document'");
+const legacyFilingLog = db.prepare(`
+  SELECT id, canvasId, trashedBy FROM items WHERE canvasId = ? AND type = 'document'
+    AND json_type(data, '$.filingLog') = 'true' ORDER BY createdAt, id LIMIT 1
+`);
+const boardCardsByAge = db.prepare(`
+  SELECT * FROM items WHERE canvasId = ? AND type = 'board' AND trashedBy IS NULL ORDER BY createdAt, id
+`);
+
+function filingLogTarget(root = rootCanvasId()) {
+  const board = stmt.getCanvas.get(filingBoardId() ?? null);
+  if (
+    board &&
+    (!board.agentAccess ||
+      (board.title === 'Logs' &&
+        board.parentCanvasId === root &&
+        board.id === stmt.getMeta.get(dedicatedFilingBoardKey)?.value))
+  ) {
+    return { id: board.id };
+  }
+  for (const row of boardCardsByAge.all(root)) {
+    const child = stmt.getCanvas.get(canvasLinkId(rowToItem(row).data, 'childCanvasId'));
+    if (child?.title === 'Logs' && child.parentCanvasId === root) {
+      return child.agentAccess ? { id: child.id } : { id: null, dedicated: true };
+    }
+  }
+  return { id: null, dedicated: false };
+}
+
+function filingLogSource(root, trackedId) {
+  return trackedId ? trackedFilingLog.get(trackedId) : legacyFilingLog.get(root);
+}
+
+function canMoveFilingLog(itemId) {
+  const root = rootCanvasId();
+  const tracked = filingLogId();
+  const item = filingLogSource(root, tracked);
+  if (!item || item.id !== itemId || item.trashedBy !== null) return false;
+  return (
+    item.canvasId === root || (item.canvasId === filingBoardId() && stmt.getCanvas.get(item.canvasId)?.agentAccess)
+  );
+}
+
+function validCreate(body) {
+  if (body.type === 'board') return body.canvasId === rootCanvasId() && body.data?.title === 'Logs';
+  return body.type === 'document' && body.data && typeof body.data === 'object' && !Array.isArray(body.data);
+}
+
+// The caller checks this in the same transaction that inserts the board or card.
+function createTarget(item, logToMove) {
+  const target = filingLogTarget();
+  if (target.id !== (item.type === 'board' ? null : item.canvasId)) return null;
+  const sourceOk =
+    logToMove === undefined
+      ? !filingLogSource(rootCanvasId(), filingLogId())
+      : typeof logToMove === 'string' && canMoveFilingLog(logToMove);
+  return sourceOk ? target : null;
+}
+
+function filingLogRevision(data) {
+  const { doc, text } = data ?? {};
+  return crypto.createHash('sha256').update(JSON.stringify({ doc, text })).digest('hex');
+}
+
+function canAppendFilingLog(item, revision) {
+  if (item.id !== filingLogId() || item.canvasId !== filingLogTarget().id) return false;
+  const canonical = stmt.getItem.get(item.id);
+  return canonical?.canvasId === item.canvasId && revision === filingLogRevision(rowToItem(canonical).data);
+}
+
+function recordFilingLog(canvasId, itemId, dedicated) {
+  stmt.setMeta.run(filingBoardKey, canvasId);
+  if (itemId !== undefined) stmt.setMeta.run(filingLogKey, itemId);
+  if (dedicated) stmt.setMeta.run(dedicatedFilingBoardKey, canvasId);
+}
+
+function filingLogState(root) {
+  const item = filingLogSource(root, filingLogId());
+  return {
+    rootCanvasId: root,
+    filingLogTarget: filingLogTarget(root).id,
+    filingLog: item?.trashedBy === null ? { id: item.id, canvasId: item.canvasId } : null,
+    filingLogInTrash: item != null && item.trashedBy !== null,
+  };
 }
 
 // ---- Lists -------------------------------------------------------------------
@@ -335,3 +437,15 @@ router.patch(
 );
 
 module.exports = router;
+module.exports.taskAuth = auth;
+module.exports.filingLog = {
+  filingLogId,
+  filingLogRevision,
+  filingLogState,
+  filingLogTarget,
+  canAppendFilingLog,
+  validCreate,
+  createTarget,
+  canMoveFilingLog,
+  recordFilingLog,
+};

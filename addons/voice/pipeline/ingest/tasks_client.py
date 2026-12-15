@@ -4,6 +4,7 @@ pipeline, reads the focus order and writes the nightly ranking."""
 from __future__ import annotations
 
 from collections import Counter
+from math import isfinite
 
 import httpx
 
@@ -15,6 +16,12 @@ class TaskAPIError(Exception):
 
 
 TAGS_MAX = 100  # the most used ones, so the prompt and schema stay small
+
+
+def _filing_id(value, field, *, nullable=False):
+    if (nullable and value is None) or (isinstance(value, str) and value):
+        return value
+    raise TaskAPIError(f"incompatible filing log response: {field}")
 
 
 class TasksClient:
@@ -80,24 +87,105 @@ class TasksClient:
         """The Home note headed "Focus priorities", or None."""
         return self._call("GET", "/api/tasks/priorities").get("text")
 
-    def filing_log(self, title: str) -> tuple[dict | None, str]:
-        """The document card on Home titled `title` and marked `filingLog` (the
-        ranker's filing log), or None; and Home's id. Board routes, not the task API."""
-        home = self._call("GET", "/api/root")["rootCanvasId"]
-        items = self._call("GET", f"/api/canvas/{home}").get("items", [])
-        card = next((it for it in items if it.get("type") == "document" and not it.get("parentItemId")
-                     and (it.get("data") or {}).get("title") == title and it["data"].get("filingLog")), None)
-        return card, home
+    def _filing_object(self, method: str, path: str, **kw) -> dict:
+        try:
+            response = self._call(method, path, **kw)
+        except ValueError as e:
+            raise TaskAPIError(f"incompatible filing log response: {path}") from e
+        if not isinstance(response, dict):
+            raise TaskAPIError(f"incompatible filing log response: {path}")
+        return response
 
-    def update_item(self, item_id: str, data: dict) -> dict:
-        return self._call("PATCH", f"/api/item/{item_id}", json={"data": data})
+    def _filing_items(self, canvas_id: str, *, revision: bool = False) -> list[dict]:
+        params = {"filingLog": "true"} if revision else None
+        items = self._filing_object("GET", f"/api/canvas/{canvas_id}", params=params).get("items")
+        if not isinstance(items, list):
+            raise TaskAPIError("incompatible filing log response: canvas items")
+        for item in items:
+            if not isinstance(item, dict):
+                raise TaskAPIError("incompatible filing log response: canvas item")
+            _filing_id(item.get("id"), "item ID")
+            _filing_id(item.get("type"), "item type")
+        return items
 
-    def add_card(self, canvas_id: str, kind: str, data: dict) -> dict:
-        """A new card on a board, to the right of its cards so it covers none."""
-        items = self._call("GET", f"/api/canvas/{canvas_id}").get("items", [])
-        right = max([(it.get("x") or 0) + (it.get("w") or 240) for it in items if not it.get("parentItemId")] or [20])
-        return self._call("POST", "/api/item", json={"canvasId": canvas_id, "type": kind, "x": right + 40, "y": 60,
-                                                      "w": 320, "data": data})
+    def filing_log(self) -> tuple[dict | None, str, list[dict]]:
+        """Return the original log, destination canvas ID, and items for placement."""
+        def canonical(items, item_id):
+            card = next((it for it in items if it["id"] == item_id and it["type"] == "document"), None)
+            if card is None:
+                raise TaskAPIError("canonical filing log is unavailable")
+            return card
+
+        root = self._filing_object("GET", "/api/root", params={"filingLog": "true"})
+        if not ({"filingLogTarget", "filingLog"} <= root.keys()
+                and isinstance(root.get("filingLogInTrash"), bool)):
+            raise TaskAPIError("incompatible filing log response: missing state")
+        if root["filingLogInTrash"]:
+            raise TaskAPIError("Filing log is in Trash")
+        home = _filing_id(root.get("rootCanvasId"), "Home canvas ID")
+        logs = _filing_id(root["filingLogTarget"], "target canvas ID", nullable=True)
+        log = root["filingLog"]
+        source = log_id = None
+        if log is not None:
+            if not isinstance(log, dict) or "canvasId" not in log:
+                raise TaskAPIError("incompatible filing log response: filing document")
+            log_id = _filing_id(log.get("id"), "filing document ID")
+            source = _filing_id(log["canvasId"], "source canvas ID")
+        move_id = log_id if source and source != logs else None
+        if logs is None:
+            home_items = self._filing_items(home)
+            board = self.add_filing_card(home, "board", {"title": "Logs"}, home_items, log_to_move=move_id)
+            data = board.get("data")
+            logs = _filing_id(data.get("childCanvasId") if isinstance(data, dict) else None, "created Logs canvas ID")
+            if move_id is None:
+                return None, logs, []
+            items = self._filing_items(logs, revision=True)
+            return canonical(items, move_id), logs, items
+
+        items = self._filing_items(logs, revision=source == logs)
+        if move_id:
+            card = self._filing_object("POST", f"/api/item/{move_id}/move",
+                                       json={"canvasId": logs, "filingLog": True, **self._card_position(items)})
+            if card.get("id") != move_id or card.get("type") != "document":
+                raise TaskAPIError("incompatible filing log response: moved document")
+        elif source:
+            card = canonical(items, log_id)
+        else:
+            card = None
+        return card, logs, items
+
+    def update_item(self, item_id: str, data: dict, revision: str | None) -> dict:
+        revision = _filing_id(revision, "document revision")
+        return self._filing_object("PATCH", f"/api/item/{item_id}",
+                                   json={"data": data, "filingLog": True, "filingLogRevision": revision})
+
+    @staticmethod
+    def _card_position(items: list[dict]) -> dict:
+        """Place a card to the right of the board's cards so it covers none."""
+        edges = []
+        for item in items:
+            if _filing_id(item.get("parentItemId"), "parent item ID", nullable=True) is not None:
+                continue
+            x, width = item.get("x"), item.get("w")
+            try:
+                if any(n is not None and (type(n) not in (int, float) or not isfinite(n)) for n in (x, width)):
+                    raise ValueError
+                edge = (x or 0) + (width or 240)
+                if not isfinite(edge):
+                    raise ValueError
+            except (OverflowError, ValueError) as e:
+                raise TaskAPIError("incompatible filing log response: item placement") from e
+            edges.append(edge)
+        right = max(edges, default=20)
+        return {"x": right + 40, "y": 60}
+
+    def add_filing_card(self, canvas_id: str, kind: str, data: dict, items: list[dict],
+                        *, log_to_move: str | None = None) -> dict:
+        body = {"canvasId": canvas_id, "type": kind, "w": 320, "data": data, "filingLog": True,
+                **self._card_position(items)}
+        if log_to_move is not None:
+            body["filingLogItemId"] = log_to_move
+        return self._filing_object("POST", "/api/item", json=body)
 
     def write_ranks(self, ranks: list[dict], moves: list[dict] | None = None) -> dict:
         """One transaction on the app's side: all of it lands or none does,

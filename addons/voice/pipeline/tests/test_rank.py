@@ -1,5 +1,7 @@
 import json
+from copy import deepcopy
 from datetime import datetime
+from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -22,7 +24,7 @@ class FakeClient:
         self.tasks, self.prio, self.lists = tasks, priorities, lists or {}
         self.writes, self.moves, self.fail = [], [], None
         self.list_reads = 0
-        self.log = None  # the Filing log card on Home
+        self.log = None  # the Filing log document in Logs
         self.gone = []  # move ids the app reports as skipped
 
     def filing_lists(self):
@@ -42,20 +44,22 @@ class FakeClient:
     def write_ranks(self, ranks, moves=None):
         self.writes.append(ranks)
         self.moves.append(moves)
-        return {"ranked": len(ranks), "skipped": [], "moved": len(moves or []), "movesSkipped": self.gone}
+        skipped_ids = {move["id"] for move in self.gone}
+        moved = sum(move["id"] not in skipped_ids for move in moves or [])
+        return {"ranked": len(ranks), "skipped": [], "moved": moved, "movesSkipped": self.gone}
 
-    def filing_log(self, title):
-        return self.log, "c_home"
+    def filing_log(self):
+        return self.log, "c_logs", [self.log] if self.log else []
 
-    def update_item(self, item_id, data):
+    def update_item(self, item_id, data, revision):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
-        self.log["data"] = data
+        self.log["data"].update(data)
 
-    def add_card(self, canvas_id, kind, data):
+    def add_filing_card(self, canvas_id, kind, data, items):
         if self.fail == "log":
             raise TaskAPIError("board HTTP 500")
-        self.log = {"id": "i_log", "type": kind, "canvasId": canvas_id, "data": data}
+        self.log = {"id": "i_log", "type": kind, "canvasId": canvas_id, "data": {**data, "filingLog": True}}
 
 
 def answer(monkeypatch, *rows):
@@ -236,43 +240,56 @@ def test_nothing_to_rank_writes_nothing_but_the_log_entry():
 
 
 def test_filing_log_records_every_inbox_decision_newest_first_and_keeps_30(monkeypatch):
+    instants = iter(datetime(2026, 12, day, 9, tzinfo=ZoneInfo("UTC")) for day in range(1, 32))
+    monkeypatch.setattr(rank, "datetime", Mock(now=lambda zone: next(instants).astimezone(zone)))
+
+    def nodes(at, lines):
+        return [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": at}]},
+            *[{"type": "paragraph", "content": [{"type": "text", "text": line}]} for line in lines],
+        ]
+
     tasks = [task("seeds", "rest", inbox=True), task("bins", "rest", inbox=True), task("ink", "rest")]
     client = FakeClient(tasks, lists=LISTS)
     files(monkeypatch, ("Garden", "Garden shopping"), (None, "  no list fits  "), None)
     assert rank.run(FAKE, client, "one-tier", tz="America/Chicago") == 0
     card = client.log
-    assert (card["type"], card["canvasId"], card["data"]["title"]) == ("document", "c_home", "Filing log")
-    first = rank.log_runs(card["data"]["doc"])[0]
-    assert first["lines"] == ['Moved "Seeds" to Garden: Garden shopping', 'Left "Bins" in the Inbox: no list fits']
+    assert (card["type"], card["canvasId"], card["data"]["title"]) == ("document", "c_logs", "Filing log")
     assert "runs" not in card["data"] and card["data"]["filingLog"] is True  # the doc is the only copy
-    assert first["at"].endswith(" CST") and len(first["at"]) == len("2026-11-22 03:00 CST")
-    doc = card["data"]["doc"]["content"]
-    assert [n["type"] for n in doc] == ["heading", "paragraph", "paragraph"]
-    assert card["data"]["text"] == "\n".join([first["at"], *first["lines"]])
+    first_at = "2026-12-01 03:00 CST"
+    first_lines = ['Moved "Seeds" to Garden: Garden shopping', 'Left "Bins" in the Inbox: no list fits']
+    first_nodes = nodes(first_at, first_lines)
+    first_text = "\n".join([first_at, *first_lines])
+    assert card["data"]["doc"] == {"type": "doc", "content": first_nodes}
+    assert card["data"]["text"] == first_text
 
     files(monkeypatch, None, ("Errands", "a bin run"), None)
     assert rank.run(FAKE, client, "one-tier") == 0
-    runs = rank.log_runs(client.log["data"]["doc"])
-    assert [r["lines"] for r in runs] == [
-        ['Left "Seeds" in the Inbox: the model gave no answer for it', 'Moved "Bins" to Errands: a bin run'],
-        first["lines"]]
+    second_at = "2026-12-02 09:00 UTC"
+    second_lines = ['Left "Seeds" in the Inbox: the model gave no answer for it', 'Moved "Bins" to Errands: a bin run']
+    second_nodes = nodes(second_at, second_lines)
+    second_text = "\n".join([second_at, *second_lines])
+    assert card["data"]["doc"] == {"type": "doc", "content": second_nodes + first_nodes}
+    assert card["data"]["text"] == f"{second_text}\n\n{first_text}"
+
     for _ in range(29):  # 31 runs in all
         assert rank.run(FAKE, client, "one-tier") == 0
-    runs = rank.log_runs(client.log["data"]["doc"])
-    assert len(runs) == rank.LOG_RUNS and runs[-1]["lines"] != first["lines"]
+    retained = [f"2026-12-{day:02d} 09:00 UTC" for day in range(31, 1, -1)]
+    assert card["data"]["doc"] == {"type": "doc", "content": [node for at in retained for node in nodes(at, second_lines)]}
+    assert card["data"]["text"].split("\n\n") == ["\n".join([at, *second_lines]) for at in retained]
 
 
 def test_filing_log_explains_what_was_left(monkeypatch):
     tasks = [task(f"t{i}", "rest", inbox=True) for i in range(rank.FILE_CAP + 1)]
     tasks += [task("odd", "rest", inbox=True), task("mute", "rest", inbox=True)]
     client = FakeClient(tasks, lists=LISTS)
-    files(monkeypatch, *[("Errands", "errand")] * (rank.FILE_CAP + 1), ("Garage", "a garage job"))
-    client.gone = [{"id": "t0", "reason": "it left the Inbox before the move"}]
+    files(monkeypatch, *[("Errands", "errand")] * (rank.FILE_CAP + 1), ("Garage  supplies\nand tools", "a garage job"))
+    client.gone = [{"id": "t0", "reason": "it left the Inbox\nbefore the move"}]
     assert rank.run(FAKE, client, "one-tier") == 0
     lines = rank.log_runs(client.log["data"]["doc"])[0]["lines"]
     assert lines[0] == 'Not moved "T0": it left the Inbox before the move'
     assert lines[rank.FILE_CAP] == f'Left "T{rank.FILE_CAP}" in the Inbox: the nightly limit of 10 moves was reached'
-    assert lines[-2:] == ['Left "Odd" in the Inbox: Garage isn\'t a Filing list',
+    assert lines[-2:] == ['Left "Odd" in the Inbox: Garage  supplies and tools isn\'t a Filing list',
                           'Left "Mute" in the Inbox: the model gave no answer for it']
 
 
@@ -283,17 +300,15 @@ def test_no_filing_lists_is_logged(monkeypatch):
     assert rank.log_runs(client.log["data"]["doc"])[0]["lines"] == ["No list is labelled Filing."]
 
 
-def test_a_blanked_heading_never_becomes_an_empty_text_node(monkeypatch):
+def test_a_blanked_heading_prevents_rewriting_history(monkeypatch, capsys):
     client = FakeClient([task("seeds", "rest", inbox=True)], lists=LISTS)
     files(monkeypatch, ("Garden", "Garden shopping"))
     assert rank.run(FAKE, client, "one-tier") == 0
     client.log["data"]["doc"]["content"][0]["content"] = []  # the owner clears the run's heading
+    original = deepcopy(client.log["data"])
     assert rank.run(FAKE, client, "one-tier") == 0
-    doc = client.log["data"]["doc"]["content"]
-    texts = [c for n in doc for c in n.get("content", [])]
-    assert texts and all(c["text"] for c in texts)
-    assert [r["lines"] for r in rank.log_runs(client.log["data"]["doc"])] == [
-        ['Moved "Seeds" to Garden: Garden shopping']] * 2
+    assert client.log["data"] == original
+    assert "rank.log_failed" in capsys.readouterr().out
 
 
 def test_dry_run_prints_the_log_entry_and_writes_no_log(monkeypatch, capsys):
@@ -305,14 +320,20 @@ def test_dry_run_prints_the_log_entry_and_writes_no_log(monkeypatch, capsys):
     assert 'Filing log entry (' in out and '\n  Moved "Seeds" to Garden: Garden shopping' in out
 
 
-def test_a_failed_log_write_is_reported(monkeypatch, capsys):
+@pytest.mark.parametrize("skipped", [False, True])
+def test_a_failed_log_write_reports_committed_moves(monkeypatch, capsys, skipped):
     client = FakeClient([task("seeds", "rest", inbox=True)], lists=LISTS)
     client.fail = "log"
+    if skipped:
+        client.gone = [{"id": "seeds", "reason": "it left the Inbox before the move"}]
     files(monkeypatch, ("Garden", "Garden shopping"))
-    assert rank.run(FAKE, client, "one-tier") == 1
-    assert len(client.writes) == 1  # the ranking and the move landed
-    failed = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"rank.log_failed"' in line]
-    assert failed[0]["moves"] == ["Seeds -> Garden"]
+    assert rank.run(FAKE, client, "one-tier") == 0
+    assert len(client.writes) == 1
+    assert client.moves == [[{"id": "seeds", "listId": "i_garden", "reason": "Garden shopping"}]]
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    rank_events = [e for e in events if e["event"].startswith("rank.")]
+    assert [e["event"] for e in rank_events] == ["rank.log_failed", "rank.done"]
+    assert rank_events[0]["moves"] == ([] if skipped else ["Seeds -> Garden"])
 
 
 def test_rank_settings_fall_back_to_extract(monkeypatch):
@@ -383,30 +404,3 @@ def test_tasks_client_ranking_calls():
     with pytest.raises(TaskAPIError):
         client.write_ranks([], [{"id": "t1", "listId": "i_g", "reason": "fits"}])
     assert json.loads(seen[3][3]) == {"ranks": [], "moves": [{"id": "t1", "listId": "i_g", "reason": "fits"}]}
-
-
-def test_tasks_client_filing_log_calls():
-    seen = []
-    home = [
-        {"id": "i_inbox", "type": "todo", "x": 60, "w": 240, "data": {}},
-        {"id": "i_mine", "type": "document", "x": 400, "w": 300, "data": {"title": "Filing log", "text": "mine"}},
-        {"id": "i_kid", "type": "note", "parentItemId": "i_col", "x": 5000, "w": 240, "data": {}},
-    ]
-
-    def handler(request):
-        seen.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
-        if request.url.path == "/api/root":
-            return httpx.Response(200, json={"rootCanvasId": "c_home"})
-        if request.method == "GET":
-            return httpx.Response(200, json={"items": home})
-        return httpx.Response(200, json={"id": "i_new"})
-
-    client = TasksClient("http://app:4321", "tok", http=httpx.Client(transport=httpx.MockTransport(handler)))
-    assert client.filing_log("Filing log") == (None, "c_home")  # the owner's own document isn't the log
-    home.append({"id": "i_log", "type": "document", "data": {"title": "Filing log", "filingLog": True}})
-    assert client.filing_log("Filing log")[0]["id"] == "i_log"
-    client.add_card("c_home", "document", {"title": "Filing log"})
-    assert seen[-1] == ("POST", "/api/item", {"canvasId": "c_home", "type": "document", "x": 740, "y": 60, "w": 320,
-                                              "data": {"title": "Filing log"}})
-    client.update_item("i_log", {"runs": []})
-    assert seen[-1] == ("PATCH", "/api/item/i_log", {"data": {"runs": []}})

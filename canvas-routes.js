@@ -20,6 +20,7 @@ const {
   toRich,
 } = require('./db');
 const { copyItemDeep, moveItemDeep } = require('./copymove');
+const { taskAuth, filingLog: filing } = require('./tasks-api');
 const tasklist = require('./tasklist');
 
 const BOARD_ICONS = [
@@ -51,6 +52,13 @@ const BOARD_ICONS = [
 const randomBoardIcon = () => BOARD_ICONS[Math.floor(Math.random() * BOARD_ICONS.length)];
 
 const router = express.Router();
+const filingLogUnavailable = res => res.status(503).json({ error: 'filing log is unavailable' });
+const filingLogAuth = (req, res, next) => {
+  const read = req.method === 'GET' || req.method === 'HEAD';
+  const requested = read ? req.query.filingLog === 'true' : req.body?.filingLog === true;
+  if (!requested) return next();
+  return filing ? taskAuth(req, res, next) : filingLogUnavailable(res);
+};
 
 // A card may only sit inside a live column on its own canvas, and columns
 // never nest (two columns parenting each other would both vanish).
@@ -93,10 +101,10 @@ function mergeEntries(stored, mine) {
 // A board card shows its child canvas's title, colour, icon, card count and
 // whether agents may read it (`agentAccess`, off by default: docs/agent-addon.md A3).
 function childFields(it) {
-  const child = stmt.getCanvas.get(it.data.childCanvasId);
+  const child = stmt.getCanvas.get(canvasLinkId(it.data, 'childCanvasId'));
   return {
     _childTitle: child ? child.title : 'Board',
-    _childCount: stmt.childCount.get(it.data.childCanvasId).c,
+    _childCount: child ? stmt.childCount.get(child.id).c : 0,
     _childColor: child ? child.color : 'slate',
     _childIcon: child ? child.icon || 'layout-grid' : 'layout-grid',
     _childAgentAccess: !!(child && child.agentAccess),
@@ -104,12 +112,18 @@ function childFields(it) {
 }
 const canvasOut = c => Object.assign({}, c, { agentAccess: !!c.agentAccess });
 
-router.get('/api/root', (req, res) => res.json({ rootCanvasId: rootCanvasId() }));
+router.get('/api/root', filingLogAuth, (req, res) => {
+  const root = rootCanvasId();
+  res.json(req.query.filingLog === 'true' ? filing.filingLogState(root) : { rootCanvasId: root });
+});
 
-router.get('/api/canvas/:id', (req, res) => {
+router.get('/api/canvas/:id', filingLogAuth, (req, res) => {
   const canvas = stmt.getCanvas.get(req.params.id);
   if (!canvas) return res.status(404).json({ error: 'not found' });
+  const logId = req.query.filingLog === 'true' ? filing.filingLogId() : undefined;
   const items = itemsForCanvas(canvas.id).map(it => {
+    if (it.id === logId && it.type === 'document')
+      return { ...it, filingLogRevision: filing.filingLogRevision(it.data) };
     if (it.type === 'board' && it.data && it.data.childCanvasId) return Object.assign({}, it, childFields(it));
     // A shortcut shows its target board, or null once that board is trashed.
     if (it.type === 'shortcut') {
@@ -139,9 +153,16 @@ router.patch('/api/canvas/:id', (req, res) => {
 const invalidTaskStatus = tasks => tasks.some(t => 'status' in t && !tasklist.STATUSES.includes(t.status));
 const badTaskStatus = res => res.status(400).json({ error: 'status must be open, done or stale' });
 
-router.post('/api/item', (req, res) => {
+router.post('/api/item', filingLogAuth, (req, res) => {
   const b = req.body || {};
-  if (!stmt.getCanvas.get(b.canvasId)) return res.status(400).json({ error: 'bad canvasId' });
+  const canvas = stmt.getCanvas.get(b.canvasId);
+  if (!canvas) return res.status(400).json({ error: 'bad canvasId' });
+  const filingLog = b.filingLog === true;
+  if (!filingLog && b.type === 'document' && b.data?.filingLog === true) {
+    return res.status(400).json({ error: 'filing log creation requires the filing log request flag' });
+  }
+  const logToMove = filingLog && b.type === 'board' ? b.filingLogItemId : undefined;
+  if (filingLog && !filing.validCreate(b)) return res.status(400).json({ error: 'invalid filing log item' });
   if (badParent(b.parentItemId, b.canvasId, null, b.type || 'note')) {
     return res.status(400).json({ error: 'bad parentItemId' });
   }
@@ -163,6 +184,7 @@ router.post('/api/item', (req, res) => {
     data: b.data || {},
     createdAt: Date.now(),
   };
+  if (filingLog && item.type === 'document') item.data.filingLog = true;
   if (RICH_TYPES.has(item.type)) item.data = toRich(item.data);
   if (Array.isArray(item.data.tasks)) {
     const tasks = tasklist.withIds(item.data.tasks, () => id('t_'));
@@ -170,34 +192,49 @@ router.post('/api/item', (req, res) => {
     item.data.tasks = item.type === 'todo' ? tasklist.stampStatus(tasks.map(tasklist.upgradeTask), [], null) : tasks;
   }
 
-  db.transaction(() => {
+  const created = db.transaction(() => {
+    const target = filingLog ? filing.createTarget(item, logToMove) : null;
+    if (filingLog && !target) return false;
     // A board item owns a freshly created child canvas.
     if (item.type === 'board') {
       const childId = id('c_');
       const icon = (item.data && item.data.icon) || randomBoardIcon();
-      stmt.insertCanvas.run({
+      const child = {
         id: childId,
         title: item.data.title || 'Untitled board',
         parentCanvasId: item.canvasId,
         color: item.color || 'slate',
         icon,
         createdAt: Date.now(),
-      });
+      };
+      stmt.insertCanvas.run(child);
       item.data = { childCanvasId: childId };
+      if (filingLog) {
+        stmt.updateCanvas.run({ ...child, agentAccess: 1 });
+        if (logToMove !== undefined && !moveItemDeep([{ id: logToMove, x: 60, y: 60 }], childId)) {
+          throw new Error('filing log cannot be moved');
+        }
+        filing.recordFilingLog(childId, logToMove, target.dedicated);
+      }
+    } else if (filingLog) {
+      filing.recordFilingLog(canvas.id, item.id);
     }
     stmt.insertItem.run(Object.assign({}, item, { data: JSON.stringify(item.data) }));
+    return true;
   })();
+  if (!created) return res.status(409).json({ error: 'filing log source or destination changed' });
 
   if (item.type === 'board' && item.data.childCanvasId) Object.assign(item, childFields(item));
 
   res.json(item);
 });
 
-router.patch('/api/item/:id', (req, res) => {
+router.patch('/api/item/:id', filingLogAuth, (req, res) => {
   const row = stmt.getItem.get(req.params.id);
   if (!row) return res.status(404).json({ error: 'not found' });
   const it = rowToItem(row);
   const b = req.body || {};
+  const filingLog = b.filingLog === true;
   const linkError = itemLinkError(it, b.data);
   if (linkError) return res.status(400).json({ error: linkError });
   const { title, icon } = b.data || {};
@@ -222,6 +259,7 @@ router.patch('/api/item/:id', (req, res) => {
     return res.status(400).json({ error: 'bad parentItemId' });
   }
   if (b.data && typeof b.data === 'object') {
+    if (it.type === 'document') delete b.data.filingLog;
     const stored = it.data.tasks;
     const storedEntries = it.data.entries;
     const { childCanvasId: ignoredChild, __proto__: ignoredProto, ...changes } = b.data; // oxlint-disable-line no-unused-vars -- never merge structural keys
@@ -244,7 +282,8 @@ router.patch('/api/item/:id', (req, res) => {
     it.data = toRich(rest);
   }
 
-  db.transaction(() => {
+  const saved = db.transaction(() => {
+    if (filingLog && !filing.canAppendFilingLog(it, b.filingLogRevision)) return false;
     if (childCanvas) {
       if (b.color !== undefined) childCanvas.color = b.color;
       if (title != null) childCanvas.title = String(title).slice(0, 200);
@@ -256,7 +295,10 @@ router.patch('/api/item/:id', (req, res) => {
       stmt.updateCanvas.run(childCanvas);
     }
     saveItem(it);
+    if (filingLog) filing.recordFilingLog(it.canvasId);
+    return true;
   })();
+  if (!saved) return res.status(409).json({ error: 'filing log source or destination changed' });
 
   res.json(it);
 });
@@ -311,12 +353,21 @@ router.post('/api/item/:id/copy', (req, res) => {
   res.json(rowToItem(stmt.getItem.get(newId)));
 });
 
-router.post('/api/item/:id/move', (req, res) => {
+router.post('/api/item/:id/move', filingLogAuth, (req, res) => {
   const t = placeTarget(req, res);
   if (!t) return;
-  const ok = db.transaction(() => moveItemDeep(t.list, t.canvasId))();
+  const filingLog = req.body?.filingLog === true;
+  const itemId = req.params.id;
+  const ok = db.transaction(() => {
+    if (filingLog && (t.canvasId !== filing.filingLogTarget().id || !filing.canMoveFilingLog(itemId))) return null;
+    const moved = moveItemDeep(t.list, t.canvasId);
+    if (moved && filingLog) filing.recordFilingLog(t.canvasId, itemId);
+    return moved;
+  })();
+  if (ok === null) return res.status(409).json({ error: 'filing log cannot be moved' });
   if (!ok) return res.status(400).json({ error: 'cannot move a board inside itself' });
-  res.json(rowToItem(stmt.getItem.get(req.params.id)));
+  const item = rowToItem(stmt.getItem.get(itemId));
+  res.json(filingLog ? { ...item, filingLogRevision: filing.filingLogRevision(item.data) } : item);
 });
 
 // Copy or move several cards in one transaction: { canvasId, items: [{ id, x, y }] }.
